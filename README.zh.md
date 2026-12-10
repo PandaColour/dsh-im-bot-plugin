@@ -1,0 +1,288 @@
+# dsh-im-bot-plugin
+
+把 Lark / 企业微信接入 **DeepSeek Harness** 的 IM 机器人插件。
+
+English | [中文](README.zh.md)
+
+## 定位
+
+不是一个“自动回复脚本”，而是：
+
+> **DSH 的 IM Channel + Task Orchestrator。**
+
+- Channel 负责消息怎么进出 Lark / 企业微信；
+- Orchestrator 负责会话、任务、后台化和监控；
+- 智能由 DSH Agent 提供。
+
+## 三种会话模式
+
+这是整个产品的核心设计。
+
+### 1. owner 私聊：全局控制面
+
+owner 是运维配置的最高权限用户。
+
+特点：
+
+- 在配置中显式指定 `owner open_id`；
+- 默认使用项目根目录作为工作目录；
+- 可以查看和操作项目级文件；
+- 负责安装、配置、管理页面和全局运维；
+- 不会被其他普通用户“抢走”。
+
+配置示例：
+
+```yaml
+owners:
+  - ou_owner
+
+workspace:
+  mode: per_conversation
+  ownerPaths:
+    ou_owner: /srv/project
+```
+
+owner 私聊不是“偷偷获得最高权限”，而是管理员在配置里明确授予的控制面。
+
+### 2. other 私聊：独立上下文
+
+非 owner 用户私聊机器人时：
+
+- 每个用户一个独立 workspace；
+- 每个用户独立 Session；
+- 上下文、文件、任务互不共享；
+- 适合让不同用户各自使用自己的 Agent 空间。
+
+目录示例：
+
+```text
+$DSH_HOME/im-bot/workspaces/
+  lark/
+    ou_user_a/
+    ou_user_b/
+```
+
+用户感知：
+
+```text
+我问机器人 → 它记得我的上下文
+另一个用户问 → 完全独立
+```
+
+### 3. 群聊：群级上下文
+
+机器人在群里被 @ 时：
+
+- 以群为边界建立 workspace；
+- 以群为边界建立 Session；
+- 群成员共享群内上下文；
+- 不同群之间互相隔离。
+
+目录示例：
+
+```text
+$DSH_HOME/im-bot/workspaces/
+  lark/
+    oc_group_sales/
+    oc_group_support/
+```
+
+默认只响应 @：
+
+```yaml
+group:
+  replyOnMention: true
+  privateGroups: []
+```
+
+`privateGroups` 可以配置“私聊式群”：不要求 @，但仍然是群级上下文。
+
+## 模式对比
+
+| 模式 | 工作目录 | Session | 主要用途 |
+|---|---|---|---|
+| owner 私聊 | 项目根或 owner 指定目录 | 每个 owner 独立 | 全局控制、运维、项目级操作 |
+| other 私聊 | 每用户独立目录 | 每用户独立 | 普通用户独立使用 |
+| 群聊 | 每群独立目录 | 每群独立 | 群内协作、群级上下文 |
+
+设计目标：
+
+```text
+灵活：每个用户/群都有自己的上下文和文件空间
+可控：owner 和管理员保留全局控制与监控入口
+隔离：不同用户、不同群默认不共享工作目录
+```
+
+## 监控
+
+当前提供：
+
+- 本地管理页：配置、连接状态、channel 设置；
+- `/status`：当前会话的任务列表；
+- `/stop <job-id>`：终止当前会话的后台任务；
+- task JSON 状态文件：可由运维读取；
+- channel 日志和 Host 日志。
+
+管理页只绑定 localhost：
+
+```yaml
+admin:
+  port: 3081
+```
+
+```text
+http://127.0.0.1:3081/
+```
+
+owner 控制全局的方式是：
+
+1. 决定 workspace 根目录和 owner 目录；
+2. 决定哪些 open_id 是 owner；
+3. 管理 App 凭据和 channel 配置；
+4. 查看任务状态和日志；
+5. 控制后台任务与插件生命周期。
+
+注意：当前 `/status` 和 agent tools 默认按**当前会话**工作；跨会话统一任务大盘仍是后续能力。
+
+## 架构
+
+```text
+Lark / 企业微信
+      │
+      ▼
+dsh-bot-lark / dsh-bot-wecom
+      │  IncomingMessage
+      ▼
+dsh-task-orchestrator
+      │  Agent / Session
+      ▼
+DeepSeek Harness
+```
+
+### dsh-bot-lark
+
+- lark-cli 事件消费；
+- 私聊 / 群聊 / @ 判断；
+- 文本、文件、图片、卡片发送；
+- 撤回、更新、群事件；
+- 本地管理页；
+- setup / doctor CLI。
+
+### dsh-bot-wecom
+
+- 企业微信回调服务器；
+- 签名校验和 AES 解密；
+- 文本、文件、图片发送；
+- 本地管理页；
+- setup / doctor CLI。
+
+### dsh-task-orchestrator
+
+- channel 无关；
+- workspace 分配；
+- default / branch / direct 状态机；
+- 5 分钟转后台；
+- 30 分钟进度；
+- 取消、状态、任务持久化；
+- agent direct 工具；
+- DSH schedule 接入。
+
+安装 bot 插件会自动带入 orchestrator。
+
+## 安装
+
+### 1. 准备
+
+- Node.js >= 24.9
+- 可常驻的 DSH Host
+- Lark / 企业微信应用
+- lark-cli（Lark）
+- 可写的 workspace 和 state 目录
+
+### 2. 安装一个 bot
+
+```bash
+dsh plugin --profile bot-lark add file:/path/to/packages/bot-lark
+```
+
+一个 profile 只安装一个 `dsh-bot-*`，不同机器人使用不同 profile / `DSH_HOME`。
+
+### 3. 配置
+
+```yaml
+lark:
+  profile: bot-lark
+  owners:
+    - ou_owner
+  group:
+    replyOnMention: true
+    privateGroups: []
+
+workspace:
+  mode: per_conversation
+  root: /srv/dsh-im/workspaces
+  ownerPaths:
+    ou_owner: /srv/project
+```
+
+### 4. 启动
+
+```bash
+dsh-bot-lark doctor
+dsh --profile bot-lark
+```
+
+详细流程见 [docs/install.md](docs/install.md)。
+
+## 上下文与隔离
+
+- owner 私聊可以访问项目根，这是管理员明确配置的结果；
+- other 私聊按用户建 workspace；
+- 群聊按群建 workspace；
+- 默认不同会话不共享文件；
+- 真正的进程/文件权限仍由 DSH profile、sandbox 和 permission policy 决定。
+
+## 常用命令
+
+```text
+/status                 当前会话任务
+/stop <job-id>          终止任务
+/schedule <秒数> <内容>  创建 DSH 定时任务
+```
+
+agent 工具：
+
+```text
+direct_submit
+direct_status
+direct_cancel
+```
+
+## 开发
+
+```bash
+npm install
+npm test
+```
+
+发布准备：
+
+```bash
+npm run release:prepare
+```
+
+生成 `dist/`，并把本地 `file:` 依赖改写为版本依赖。
+
+## 当前边界
+
+- 需要真实 Lark / 企业微信凭据做端到端验证；
+- 群解散、机器人移除后的 workspace 清理仍需补齐；
+- 跨会话统一任务大盘尚未实现；
+- 本地管理页不是 DSH 原生 Settings slot；
+- 一个 bot 一个 profile，多 bot 使用独立 `DSH_HOME`。
+
+## 相关文档
+
+- [安装与初始化](docs/install.md)
+- [架构](docs/architecture.md)
+- [发布](docs/release.md)

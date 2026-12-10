@@ -1,5 +1,7 @@
 # dsh-im-bot-plugin
 
+English | [中文](README.zh.md)
+
 DeepSeek Harness IM bot plugins.
 
 ## Packages
