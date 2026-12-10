@@ -1,15 +1,28 @@
+import os from 'node:os'
+import path from 'node:path'
 import { LarkChannel } from './src/channel.js'
+import { AdminServer, loadSettings } from 'dsh-task-orchestrator/src/admin.js'
 
 export const name = 'dsh-bot-lark'
 export const inject = ['tasks']
 
 export function apply(ctx, config = {}) {
+  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+  const settingsFile = path.join(home, 'im-bot', 'bot-lark.json')
+  const defaults = {
+    profile: config.profile || '',
+    larkCli: config.larkCli || 'lark-cli',
+    owners: config.owners || [],
+    replyOnMention: config.group?.replyOnMention !== false,
+    privateGroups: config.group?.privateGroups || [],
+  }
+  const settings = loadSettings(settingsFile, defaults)
   const channel = new LarkChannel({
     id: 'lark',
-    larkCli: config.larkCli || 'lark-cli',
-    profile: config.profile || '',
-    owners: config.owners || [],
-    group: config.group || {},
+    larkCli: settings.larkCli,
+    profile: settings.profile,
+    owners: settings.owners || [],
+    group: settings.group || {},
     env: process.env,
   })
   const orchestrator = ctx.tasks.forChannel(channel)
@@ -19,8 +32,46 @@ export function apply(ctx, config = {}) {
     })
   })
   channel.on('error', error => console.error('[dsh-bot-lark] channel error:', error))
+  channel.on('recalled', event => orchestrator.handleRecall?.(event))
+  channel.on('updated', event => orchestrator.handleUpdated?.(event))
+  channel.on('group_added', event => console.log('[dsh-bot-lark] bot added to group:', event.chat_id || ''))
+  channel.on('group_removed', event => console.log('[dsh-bot-lark] bot removed from group:', event.chat_id || ''))
+
+  const admin = new AdminServer({
+    title: 'Lark bot setup',
+    file: settingsFile,
+    defaults,
+    host: '127.0.0.1',
+    port: Number(config.admin?.port || 0),
+    fields: [
+      { key: 'profile', label: 'lark-cli profile', type: 'text' },
+      { key: 'larkCli', label: 'lark-cli executable', type: 'text' },
+      { key: 'owners', label: 'owner open_ids (comma separated)', type: 'textarea' },
+      { key: 'replyOnMention', label: 'Group requires @ mention', type: 'boolean' },
+      { key: 'privateGroups', label: 'Private-style group chat ids (comma separated)', type: 'textarea' },
+    ],
+    onSave: async next => {
+      const owners = Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean)
+      const privateGroups = next.privateGroups
+      channel.applySettings({
+        profile: next.profile,
+        larkCli: next.larkCli,
+        owners,
+        group: {
+          replyOnMention: next.replyOnMention !== false,
+          privateGroups: Array.isArray(privateGroups) ? privateGroups : String(privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
+        },
+      })
+      if (!channel.stopped) await channel.restart()
+    },
+  })
+
   channel.start().catch(error => console.error('[dsh-bot-lark] start failed:', error))
-  ctx.effect(() => () => channel.stop())
+  admin.start().catch(error => console.error('[dsh-bot-lark] admin start failed:', error))
+  ctx.effect(() => async () => {
+    await admin.stop()
+    await channel.stop()
+  })
 }
 
 export { LarkChannel } from './src/channel.js'

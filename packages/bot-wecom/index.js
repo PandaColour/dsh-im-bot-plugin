@@ -1,35 +1,104 @@
+import os from 'node:os'
+import path from 'node:path'
 import { WecomChannel } from './src/channel.js'
+import { AdminServer, loadSettings } from 'dsh-task-orchestrator/src/admin.js'
 
 export const name = 'dsh-bot-wecom'
 export const inject = ['tasks']
 
 export function apply(ctx, config = {}) {
-  if (!config.corpId || !config.corpSecret || !config.agentId || !config.token || !config.encodingAESKey) {
-    console.warn('[dsh-bot-wecom] missing WeCom credentials; configure the bot row to activate it')
-    return
-  }
-  const channel = new WecomChannel({
-    id: 'wecom',
-    corpId: config.corpId,
-    corpSecret: config.corpSecret,
-    agentId: config.agentId,
-    token: config.token,
-    encodingAESKey: config.encodingAESKey,
+  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+  const settingsFile = path.join(home, 'im-bot', 'bot-wecom.json')
+  const defaults = {
+    corpId: config.corpId || '',
+    corpSecret: config.corpSecret || '',
+    agentId: config.agentId || '',
+    token: config.token || '',
+    encodingAESKey: config.encodingAESKey || '',
     owners: config.owners || [],
     host: config.host || '0.0.0.0',
     port: config.port || 3001,
     path: config.path || '/wecom',
     apiBase: config.apiBase || 'https://qyapi.weixin.qq.com',
-  })
-  const orchestrator = ctx.tasks.forChannel(channel)
-  channel.on('message', message => {
-    orchestrator.handleIncoming(message).catch(error => {
-      console.error('[dsh-bot-wecom] handle message failed:', error)
+  }
+  let settings = loadSettings(settingsFile, defaults)
+  let channel = null
+  let orchestrator = null
+
+  const createChannel = () => {
+    if (!settings.corpId || !settings.corpSecret || !settings.agentId || !settings.token || !settings.encodingAESKey) return null
+    const next = new WecomChannel({
+      id: 'wecom',
+      corpId: settings.corpId,
+      corpSecret: settings.corpSecret,
+      agentId: settings.agentId,
+      token: settings.token,
+      encodingAESKey: settings.encodingAESKey,
+      owners: settings.owners || [],
+      host: settings.host || '0.0.0.0',
+      port: settings.port || 3001,
+      path: settings.path || '/wecom',
+      apiBase: settings.apiBase || 'https://qyapi.weixin.qq.com',
     })
+    const task = ctx.tasks.forChannel(next)
+    next.on('message', message => {
+      task.handleIncoming(message).catch(error => {
+        console.error('[dsh-bot-wecom] handle message failed:', error)
+      })
+    })
+    next.on('error', error => console.error('[dsh-bot-wecom] channel error:', error))
+    return next
+  }
+
+  channel = createChannel()
+  orchestrator = channel ? ctx.tasks.forChannel(channel) : null
+  if (channel) channel.start().catch(error => console.error('[dsh-bot-wecom] start failed:', error))
+
+  const admin = new AdminServer({
+    title: 'WeCom bot setup',
+    file: settingsFile,
+    defaults,
+    host: '127.0.0.1',
+    port: Number(config.admin?.port || 0),
+    fields: [
+      { key: 'corpId', label: 'Corp ID', type: 'text' },
+      { key: 'corpSecret', label: 'Corp secret', type: 'password' },
+      { key: 'agentId', label: 'Agent ID', type: 'text' },
+      { key: 'token', label: 'Callback token', type: 'password' },
+      { key: 'encodingAESKey', label: 'EncodingAESKey', type: 'password' },
+      { key: 'host', label: 'Callback host', type: 'text' },
+      { key: 'port', label: 'Callback port', type: 'number' },
+      { key: 'path', label: 'Callback path', type: 'text' },
+      { key: 'owners', label: 'owner user ids (comma separated)', type: 'textarea' },
+    ],
+    onSave: async next => {
+      settings = next
+      if (!channel && next.corpId && next.corpSecret && next.agentId && next.token && next.encodingAESKey) {
+        channel = createChannel()
+        orchestrator = ctx.tasks.forChannel(channel)
+        await channel.start()
+      } else if (channel) {
+        channel.applySettings({
+          corpId: next.corpId,
+          corpSecret: next.corpSecret,
+          agentId: next.agentId,
+          token: next.token,
+          encodingAESKey: next.encodingAESKey,
+          owners: Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean),
+          host: next.host,
+          port: next.port,
+          path: next.path,
+        })
+        await channel.restart()
+      }
+    },
   })
-  channel.on('error', error => console.error('[dsh-bot-wecom] channel error:', error))
-  channel.start().catch(error => console.error('[dsh-bot-wecom] start failed:', error))
-  ctx.effect(() => () => channel.stop())
+
+  admin.start().catch(error => console.error('[dsh-bot-wecom] admin start failed:', error))
+  ctx.effect(() => async () => {
+    await admin.stop()
+    if (channel) await channel.stop()
+  })
 }
 
 export { WecomChannel } from './src/channel.js'

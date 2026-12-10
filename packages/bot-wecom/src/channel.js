@@ -1,6 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { createHash, createDecipheriv } from 'node:crypto'
 import http from 'node:http'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 
 function sha1Signature(...parts) {
   return createHash('sha1').update(parts.map(String).sort().join('')).digest('hex')
@@ -70,6 +72,26 @@ export class WecomChannel extends EventEmitter {
     this.tokenExpiresAt = 0
   }
 
+  applySettings({ corpId = this.corpId, corpSecret = this.corpSecret, agentId = this.agentId, token = this.token, encodingAESKey = this.encodingAESKey, owners = [], host = this.host, port = this.port, path = this.path, apiBase = this.apiBase } = {}) {
+    this.corpId = String(corpId)
+    this.corpSecret = String(corpSecret)
+    this.agentId = String(agentId)
+    this.token = String(token)
+    this.encodingAESKey = String(encodingAESKey)
+    this.owners = new Set(owners)
+    this.host = host
+    this.port = Number(port)
+    this.path = path
+    this.apiBase = String(apiBase).replace(/\/$/, '')
+    this.accessToken = ''
+    this.tokenExpiresAt = 0
+  }
+
+  async restart() {
+    await this.stop()
+    await this.start()
+  }
+
   async start() {
     if (this.server) return
     this.server = http.createServer((req, res) => {
@@ -93,15 +115,27 @@ export class WecomChannel extends EventEmitter {
 
   async send(conversation, payload = {}) {
     const text = String(payload.text || '').trim()
-    if (!text) return
     const token = await this._token()
+    if (text) await this._sendBody(conversation, token, { msgtype: 'text', text: { content: text } })
+    for (const file of payload.files || []) {
+      const mediaId = await this._upload(file, 'file', token)
+      await this._sendBody(conversation, token, { msgtype: 'file', file: { media_id: mediaId } })
+    }
+    for (const image of payload.images || []) {
+      const mediaId = await this._upload(image, 'image', token)
+      await this._sendBody(conversation, token, { msgtype: 'image', image: { media_id: mediaId } })
+    }
+    if (payload.card) this.emit('log', 'WeCom card delivery is not supported; use text or image')
+  }
+
+  async _sendBody(conversation, token, content) {
     const isGroup = conversation.kind === 'group'
     const url = isGroup
       ? `${this.apiBase}/cgi-bin/appchat/send?access_token=${encodeURIComponent(token)}`
       : `${this.apiBase}/cgi-bin/message/send?access_token=${encodeURIComponent(token)}`
     const body = isGroup
-      ? { chatid: conversation.conversationId, msgtype: 'text', text: { content: text }, safe: 0 }
-      : { touser: conversation.conversationId, msgtype: 'text', agentid: Number(this.agentId), text: { content: text }, safe: 0 }
+      ? { chatid: conversation.conversationId, ...content, safe: 0 }
+      : { touser: conversation.conversationId, agentid: Number(this.agentId), ...content, safe: 0 }
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -110,6 +144,18 @@ export class WecomChannel extends EventEmitter {
     const data = await response.json()
     if (data.errcode) throw new Error(`WeCom send failed: ${data.errcode} ${data.errmsg || ''}`)
     return data
+  }
+
+  async _upload(file, type, token) {
+    const absolute = path.resolve(String(file))
+    const data = await fs.readFile(absolute)
+    const form = new FormData()
+    form.append('media', new Blob([data]), path.basename(absolute))
+    const url = `${this.apiBase}/cgi-bin/media/upload?access_token=${encodeURIComponent(token)}&type=${encodeURIComponent(type)}`
+    const response = await fetch(url, { method: 'POST', body: form })
+    const result = await response.json()
+    if (result.errcode || !result.media_id) throw new Error(`WeCom upload failed: ${result.errcode} ${result.errmsg || ''}`)
+    return result.media_id
   }
 
   async _handle(req, res) {

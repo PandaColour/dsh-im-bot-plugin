@@ -1,12 +1,13 @@
 import { TaskOrchestrator } from './orchestrator.js'
 
 export class TaskHub {
-  constructor({ runtime, store, workspaces, config = {}, logger }) {
+  constructor({ runtime, store, workspaces, config = {}, logger, schedule = null }) {
     this.runtime = runtime
     this.store = store
     this.workspaces = workspaces
     this.config = config
     this.logger = logger
+    this.schedule = schedule
     this.channels = new Map()
   }
 
@@ -21,10 +22,38 @@ export class TaskHub {
         workspaces: this.workspaces,
         config: this.config,
         logger: this.logger,
+        schedule: this.schedule,
       })
       this.channels.set(channel.id, orchestrator)
     }
     return orchestrator
+  }
+
+  conversationForSession(sessionId) {
+    const id = String(sessionId || '')
+    if (!id) return null
+    for (const conversation of Object.values(this.store.data?.conversations || {})) {
+      if (conversation.sessionId === id) return conversation
+    }
+    return null
+  }
+
+  async submitScheduleForSession(sessionId, { title, text, timing } = {}) {
+    if (!this.schedule) throw new Error('DSH schedule service is unavailable in this profile')
+    const conversation = this.conversationForSession(sessionId)
+    if (!conversation) throw new Error('no IM conversation is bound to this session')
+    const orchestrator = this.channels.get(conversation.channelId)
+    if (!orchestrator) throw new Error(`channel not found: ${conversation.channelId}`)
+    return orchestrator.schedule({ conversation, title, text, timing })
+  }
+
+  async submitDirectForSession(sessionId, { text, alias = '' } = {}) {
+    const conversation = this.conversationForSession(sessionId)
+    if (!conversation) throw new Error('no IM conversation is bound to this session')
+    const channel = this.channels.get(conversation.channelId)
+    if (!channel) throw new Error(`channel not found: ${conversation.channelId}`)
+    const orchestrator = channel
+    return orchestrator.submitDirect({ conversation, text, alias })
   }
 
   async shutdown() {

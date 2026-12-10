@@ -72,7 +72,7 @@ export class FileStore {
     fs.mkdirSync(path.dirname(this.file), { recursive: true })
     const tmp = `${this.file}.${process.pid}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2))
-    fs.chmodSync(tmp, 0o600)
+    try { fs.chmodSync(tmp, 0o600) } catch {}
     fs.renameSync(tmp, this.file)
   }
 

@@ -85,7 +85,9 @@ Lark example:
       privateGroups: []
 ```
 
-Or use the bot settings page in the DSH Web UI.
+Or start the local admin page by setting `admin.port` in the bot row, then open
+`http://127.0.0.1:<port>/`. The page saves a private JSON settings file and
+restarts the channel. It is intentionally bound to localhost.
 
 Workspace settings belong to the orchestrator row:
 
@@ -115,7 +117,16 @@ Verify:
 3. A long task sends the branch notice after the foreground timeout.
 4. `/status` and `/stop <job-id>` work.
 
-## 5. Notes
+## 5. Commands and schedules
+
+- `/status` lists tasks.
+- `/stop <job-id>` cancels a direct or branch task.
+- `/schedule <seconds> <instruction>` creates a DSH schedule task.
+
+The orchestrator exposes `direct_submit`, `direct_status`, and
+`direct_cancel` to agents when the DSH tools service is loaded.
+
+## 6. Notes
 
 - Do not expose the admin page to Lark users.
 - Keep App Secret in lark-cli/DSH credentials, not in source control.

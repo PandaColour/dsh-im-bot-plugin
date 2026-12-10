@@ -33,13 +33,15 @@ export class DshAgentRuntime {
     this.logger = logger
     this.handles = new Map()
     this.active = new Map()
+    this.watchers = new Map()
+    this.watcherTexts = new Map()
     this.disposers = []
     this.disposers.push(ctx.on('session/event', (session, event) => {
       this._onSessionEvent(session, event)
     }))
   }
 
-  async start({ workspace, sessionId = '', text, direct = false }) {
+  async ensureSession({ workspace, sessionId = '', direct = false } = {}) {
     const id = !direct && sessionId ? sessionId : randomUUID()
     let handle = this.handles.get(id)
     if (!handle) {
@@ -53,6 +55,26 @@ export class DshAgentRuntime {
       }
       this.handles.set(id, handle)
     }
+    return id
+  }
+
+  watchSession(sessionId, callback) {
+    const id = String(sessionId || '')
+    if (!id) throw new Error('sessionId is required')
+    const list = this.watchers.get(id) || new Set()
+    list.add(callback)
+    this.watchers.set(id, list)
+    return () => {
+      const current = this.watchers.get(id)
+      if (!current) return
+      current.delete(callback)
+      if (!current.size) this.watchers.delete(id)
+    }
+  }
+
+  async start({ workspace, sessionId = '', text, direct = false }) {
+    const id = await this.ensureSession({ workspace, sessionId, direct })
+    const handle = this.handles.get(id)
     const agent = handle.agent
     let resolve
     let reject
@@ -90,22 +112,39 @@ export class DshAgentRuntime {
     }
     this.handles.clear()
     this.active.clear()
+    this.watchers.clear()
+    this.watcherTexts.clear()
   }
 
   _onSessionEvent(session, event) {
     const id = session?.id
     if (!id) return
     const active = this.active.get(id)
-    if (!active) return
     if (event?.type === 'assistant/message') {
       const text = textOfMessage(event.data?.message)
-      if (text.trim()) active.texts.push(text)
+      if (!text.trim()) return
+      if (active) active.texts.push(text)
+      else if (this.watchers.has(id)) {
+        const texts = this.watcherTexts.get(id) || []
+        texts.push(text)
+        this.watcherTexts.set(id, texts)
+      }
       return
     }
     if (event?.type !== 'turn/end') return
-    this.active.delete(id)
-    const text = active.texts.join('\n').trim()
-    if (text) active.resolve({ ok: true, text })
-    else active.resolve({ ok: false, text: '', error: 'empty assistant response' })
+    if (active) {
+      this.active.delete(id)
+      const text = active.texts.join('\n').trim()
+      if (text) active.resolve({ ok: true, text })
+      else active.resolve({ ok: false, text: '', error: 'empty assistant response' })
+      return
+    }
+    const watchers = this.watchers.get(id)
+    if (!watchers?.size) return
+    const text = (this.watcherTexts.get(id) || []).join('\n').trim()
+    this.watcherTexts.delete(id)
+    for (const watcher of watchers) {
+      try { watcher({ ok: true, text }) } catch {}
+    }
   }
 }

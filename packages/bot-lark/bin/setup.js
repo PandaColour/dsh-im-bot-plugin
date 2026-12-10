@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
+import os from 'node:os'
 import path from 'node:path'
 
 const command = process.argv[2] || 'doctor'
@@ -17,7 +18,7 @@ function doctor() {
   } catch (error) {
     rows.push(['lark-cli', `FAILED: ${error.message}`])
   }
-  rows.push(['DSH_HOME', process.env.DSH_HOME || path.join(process.env.HOME || '', '.dsh')])
+  rows.push(['DSH_HOME', process.env.DSH_HOME || path.join(os.homedir(), '.dsh')])
   rows.push(['profile patch', 'configure profile, owners and workspace root'])
   for (const [key, value] of rows) console.log(`${key}: ${value}`)
 }

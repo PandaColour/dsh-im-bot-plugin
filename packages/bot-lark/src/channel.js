@@ -58,6 +58,20 @@ export class LarkChannel extends EventEmitter {
     this.restartTimers = new Map()
   }
 
+  applySettings({ profile = this.profile, larkCli = this.larkCli, owners = [], group = {} } = {}) {
+    this.profile = String(profile || '')
+    this.larkCli = String(larkCli || 'lark-cli')
+    this.owners = new Set(owners)
+    this.group = { replyOnMention: true, privateGroups: [], ...group }
+    if (this.profile) this.env.LARK_CLI_PROFILE = this.profile
+    else delete this.env.LARK_CLI_PROFILE
+  }
+
+  async restart() {
+    await this.stop()
+    await this.start()
+  }
+
   async start() {
     this.stopped = false
     this.botOpenId = await this._botOpenId().catch(() => '')
@@ -75,11 +89,21 @@ export class LarkChannel extends EventEmitter {
   }
 
   async send(conversation, payload = {}) {
-    const text = String(payload.text || '')
-    if (!text.trim()) return
     const chatId = conversation.conversationId
-    const args = ['im', '+messages-send', '--chat-id', chatId, '--as', 'bot', '--text=-']
-    await this._run(args, text)
+    const text = String(payload.text || '')
+    if (text.trim()) {
+      await this._run(['im', '+messages-send', '--chat-id', chatId, '--as', 'bot', '--text=-'], text)
+    }
+    for (const file of payload.files || []) {
+      await this._run(['im', '+messages-send', '--chat-id', chatId, '--as', 'bot', '--file', String(file)])
+    }
+    for (const image of payload.images || []) {
+      await this._run(['im', '+messages-send', '--chat-id', chatId, '--as', 'bot', '--image', String(image)])
+    }
+    if (payload.card && typeof payload.card === 'object') {
+      await this._run(['im', '+messages-send', '--chat-id', chatId, '--as', 'bot',
+        '--msg-type', 'interactive', '--content', JSON.stringify(payload.card)])
+    }
   }
 
   _consume(key) {
@@ -88,6 +112,7 @@ export class LarkChannel extends EventEmitter {
     const proc = spawn(this.larkCli, args, {
       env: this.env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      shell: process.platform === 'win32',
     })
     this.proc.set(key, proc)
     proc.on('error', error => this.emit('error', error))
@@ -114,6 +139,29 @@ export class LarkChannel extends EventEmitter {
   _dispatch(raw) {
     const event = unwrap(raw)
     const type = String(raw?.type || raw?.event_type || event?.type || '')
+    if (type === 'im.message.recalled_v1') {
+      const message = event?.message || event
+      const messageId = String(message?.message_id || event?.message_id || '')
+      const chatId = String(message?.chat_id || event?.chat_id || '')
+      if (messageId) this.emit('recalled', { channelId: this.id, conversationId: chatId, messageId })
+      return
+    }
+    if (type === 'im.message.updated_v1') {
+      const message = event?.message || event
+      const messageId = String(message?.message_id || event?.message_id || '')
+      const chatId = String(message?.chat_id || event?.chat_id || '')
+      const content = message?.content?.text ?? message?.content ?? event?.content
+      if (messageId) this.emit('updated', { channelId: this.id, conversationId: chatId, messageId, text: parseContent(content) })
+      return
+    }
+    if (type === 'im.chat.member.bot.added_v1') {
+      this.emit('group_added', { channelId: this.id, ...event })
+      return
+    }
+    if (type === 'im.chat.disbanded_v1' || type === 'im.chat.member.bot.deleted_v1') {
+      this.emit('group_removed', { channelId: this.id, type, ...event })
+      return
+    }
     if (type !== 'im.message.receive_v1') return
     const message = event?.message || event
     const sender = event?.sender || raw?.sender || {}
@@ -158,6 +206,7 @@ export class LarkChannel extends EventEmitter {
       const proc = spawn(this.larkCli, args, {
         env: this.env,
         stdio: ['pipe', 'pipe', 'pipe'],
+        shell: process.platform === 'win32',
       })
       let out = ''
       let err = ''

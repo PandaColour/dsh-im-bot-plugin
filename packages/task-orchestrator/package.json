@@ -10,6 +10,8 @@
     "./src/orchestrator.js": "./src/orchestrator.js",
     "./src/store.js": "./src/store.js",
     "./src/workspace.js": "./src/workspace.js",
+    "./src/admin.js": "./src/admin.js",
+    "./src/tools.js": "./src/tools.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },

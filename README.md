@@ -6,8 +6,8 @@ DeepSeek Harness IM bot plugins.
 
 | Package | Role |
 |---|---|
-| `dsh-bot-lark` | Lark/Feishu channel, admin page scaffold, setup CLI |
-| `dsh-bot-wecom` | WeCom channel, admin page scaffold, setup CLI |
+| `dsh-bot-lark` | Lark/Feishu channel, local admin form, setup CLI |
+| `dsh-bot-wecom` | WeCom channel, local admin form, setup CLI |
 | `dsh-task-orchestrator` | Channel-neutral session/task state machine |
 
 Installing a bot package installs and activates `dsh-task-orchestrator`.
@@ -34,16 +34,24 @@ Implemented:
 - branch/direct progress and cancellation;
 - JSON task state;
 - DSH Agent runtime adapter;
-- setup/doctor CLI scaffolds;
-- static admin page scaffolds.
+- setup/doctor CLIs;
+- local admin pages with real save (not native DSH settings slots).
 
-Not yet complete:
+Also implemented:
 
-- full settings form persistence;
-- agent-facing direct tools;
-- schedule integration;
-- media/file/card outbound;
-- live DSH profile installation verification.
+- local settings forms with atomic JSON save and channel restart;
+- agent-facing `direct_submit`, `direct_status`, `direct_cancel` tools;
+- optional DSH `ctx.schedule` integration via `/schedule <seconds> <text>`;
+- Lark text/file/image/card outbound;
+- WeCom text/file/image outbound and encrypted callback verification;
+- Lark recall/update/group event emission;
+- release preparation that rewrites local dependencies to versions.
 
-The repository is intentionally a first vertical slice, not a finished
-marketplace release.
+Environment-specific verification still needed:
+
+- live Lark credentials and a running `lark-cli`;
+- live WeCom application credentials and callback registration;
+- a production DSH profile/version matrix.
+
+A disposable DSH profile boot was used to verify that the bundle rows load
+together; it intentionally had no live Lark or WeCom credentials.

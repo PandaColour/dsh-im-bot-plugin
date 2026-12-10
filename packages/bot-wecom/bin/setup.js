@@ -6,7 +6,7 @@ function doctor() {
   for (const key of required) {
     console.log(`${key}: ${process.env[key] ? 'set' : 'missing'}`)
   }
-  console.log(`DSH_HOME: ${process.env.DSH_HOME || `${process.env.HOME}/.dsh`}`)
+  console.log(`DSH_HOME: ${process.env.DSH_HOME || path.join(os.homedir(), '.dsh')}`)
 }
 
 if (command === 'doctor') doctor()

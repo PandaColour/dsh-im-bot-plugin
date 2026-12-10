@@ -25,6 +25,7 @@ export class TaskOrchestrator {
     config = {},
     clock = () => Date.now(),
     logger = defaultLogger,
+    schedule = null,
   }) {
     if (!channel) throw new Error('channel is required')
     if (!runtime) throw new Error('runtime is required')
@@ -43,6 +44,8 @@ export class TaskOrchestrator {
     }
     this.clock = clock
     this.log = logger
+    this.scheduleService = schedule
+    this.scheduleDisposers = new Set()
     this.lanes = new Map()
     this.tasks = new Map()
     this.timers = new Set()
@@ -73,6 +76,50 @@ export class TaskOrchestrator {
     return this._serial(key, () => this._runDirect(normalized, text, alias, source))
   }
 
+  async schedule({ conversation, title, text, timing }) {
+    if (!this.scheduleService) throw new Error('schedule service is unavailable')
+    const normalized = normalizeConversation(conversation)
+    const key = conversationKey(normalized)
+    const workspace = await this.workspaces.ensure(normalized)
+    const binding = this.store.getConversation(key) || {}
+    const sessionId = await this.runtime.ensureSession({
+      workspace,
+      sessionId: binding.sessionId || '',
+    })
+    this.store.setConversation(key, { ...binding, workspace, sessionId })
+    const dispose = this.runtime.watchSession(sessionId, result => {
+      if (!result?.ok || !result.text) return
+      this.channel.send(normalized, { text: result.text })
+        .catch(error => this.log('warn', 'scheduled delivery failed', errorText(error)))
+    })
+    const task = await this.scheduleService.create({
+      title: String(title || 'IM scheduled task').slice(0, 120),
+      prompt: String(text || ''),
+      timing,
+      target: { kind: 'session', sessionId },
+    })
+    const stored = {
+      id: String(task.id || `schedule_${randomUUID()}`),
+      runtimeType: 'schedule',
+      conversationKey: key,
+      conversation: normalized,
+      workspace,
+      alias: '',
+      messageId: '',
+      sessionId,
+      status: TASK_STATUS.BACKGROUND,
+      createdAt: nowIso(this.clock),
+      startedAt: nowIso(this.clock),
+      finishedAt: '',
+      error: '',
+      scheduleId: String(task.id || ''),
+    }
+    this.tasks.set(stored.id, stored)
+    this.store.setTask(stored.id, stored)
+    this.scheduleDisposers.add(dispose)
+    return stored
+  }
+
   async cancel(taskId) {
     const task = this.tasks.get(taskId) || this.store.getTask(taskId)
     if (!task) throw new Error(`task not found: ${taskId}`)
@@ -80,6 +127,9 @@ export class TaskOrchestrator {
       return task
     }
     try {
+      if (task.scheduleId && this.scheduleService) {
+        await this.scheduleService.edit({ id: task.scheduleId, action: 'delete' })
+      }
       await this.runtime.cancel(task.sessionId)
     } catch (error) {
       this.log('warn', 'cancel runtime failed', errorText(error))
@@ -104,6 +154,16 @@ export class TaskOrchestrator {
     return this.tasks.get(taskId) || this.store.getTask(taskId)
   }
 
+  async handleRecall({ messageId } = {}) {
+    if (!messageId) return null
+    const task = this.store.listTasks({}).find(item => item.messageId === String(messageId)
+      && [TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(item.status))
+    if (!task) return null
+    return this.cancel(task.id)
+  }
+
+  handleUpdated() { return null }
+
   async shutdown() {
     this.stopped = true
     for (const timer of this.timers) {
@@ -111,6 +171,10 @@ export class TaskOrchestrator {
       clearInterval(timer)
     }
     this.timers.clear()
+    for (const dispose of this.scheduleDisposers) {
+      try { dispose() } catch {}
+    }
+    this.scheduleDisposers.clear()
     if (this.runtime.shutdown) await this.runtime.shutdown()
   }
 
@@ -316,6 +380,26 @@ export class TaskOrchestrator {
         ? tasks.map(t => `${t.id}  ${t.runtimeType}  ${t.status}`).join('\n')
         : '当前没有后台任务。'
       await this.channel.send(conversation, { text: body })
+      return true
+    }
+    if (cmd === '/schedule') {
+      const [, every, ...rest] = text.trim().split(/\s+/)
+      const seconds = Number(every)
+      if (!Number.isFinite(seconds) || seconds < 60 || !rest.length) {
+        await this.channel.send(conversation, { text: '用法：/schedule <秒数>=60 <任务内容>' })
+        return true
+      }
+      try {
+        await this.schedule({
+          conversation,
+          title: rest.join(' ').slice(0, 60),
+          text: rest.join(' '),
+          timing: { kind: 'every', every_seconds: Math.floor(seconds) },
+        })
+        await this.channel.send(conversation, { text: '定时任务已创建。' })
+      } catch (error) {
+        await this.channel.send(conversation, { text: `创建失败：${errorText(error)}` })
+      }
       return true
     }
     if (cmd === '/stop') {

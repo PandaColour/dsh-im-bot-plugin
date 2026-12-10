@@ -14,6 +14,8 @@
       name: dsh-bot-lark
       config:
         profile: bot-lark
+        admin:
+          port: 0
         owners: []
         group:
           replyOnMention: true

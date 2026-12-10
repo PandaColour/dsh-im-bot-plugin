@@ -76,6 +76,16 @@ The DSH session log remains the execution source of truth. The JSON store
 contains only conversation bindings and task metadata. Writes use an atomic
 temporary file + rename; no file lock is required for one Host process.
 
+## Admin and schedule
+
+Each bot serves an optional localhost-only settings form. Saving writes a JSON
+settings file and restarts the channel. The page is delivered by the Host
+plugin, not by a DSH Web slot, so it does not depend on the Web client.
+
+When `@deepseek-ai/dsh-schedule` is present, `/schedule` creates a Host task
+targeting the conversation's existing Session. The runtime watches that
+session and forwards scheduled turn results back to the channel.
+
 ## Delivery state machine
 
 ```text
