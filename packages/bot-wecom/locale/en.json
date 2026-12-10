@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "WeCom bot",
+    "description": "Connects WeCom application messages and group chats to DeepSeek Harness with background tasks and configurable workspaces.",
+    "detail": "docs/DETAIL.md"
+  }
+}

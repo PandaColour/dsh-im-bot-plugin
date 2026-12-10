@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Lark 机器人",
+    "description": "把 Lark 私聊和群聊接入 DeepSeek Harness，支持后台任务和独立工作目录。",
+    "detail": "docs/DETAIL.md"
+  }
+}

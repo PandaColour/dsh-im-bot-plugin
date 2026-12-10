@@ -1,0 +1,11 @@
+{
+  "name": "dsh-im-bot-plugin",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "node --test packages/*/test/*.test.js",
+    "test:watch": "node --test --watch packages/*/test/*.test.js"
+  },
+  "engines": { "node": ">=24.9.0" }
+}

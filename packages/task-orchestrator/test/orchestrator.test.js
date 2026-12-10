@@ -1,0 +1,121 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { TaskOrchestrator } from '../src/orchestrator.js'
+import { MemoryStore } from '../src/store.js'
+import { WorkspaceManager } from '../src/workspace.js'
+import { conversationKey } from '../src/contracts.js'
+
+class FakeChannel {
+  constructor() { this.id = 'test'; this.sent = [] }
+  async send(conversation, payload) { this.sent.push({ conversation, payload }) }
+}
+
+function deferred() {
+  let resolve, reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+function makeOrchestrator({ foregroundSeconds = 60, directPerConversation = 2 } = {}) {
+  const channel = new FakeChannel()
+  const calls = []
+  const runtime = {
+    canceled: [],
+    starts: [],
+    start(input) {
+      const d = deferred()
+      const call = { input, ...d, cancel: () => { this.canceled.push(input) } }
+      calls.push(call)
+      this.starts.push(call)
+      return Promise.resolve({
+        sessionId: input.sessionId || 'session-1',
+        result: d.promise,
+        cancel: call.cancel,
+      })
+    },
+    async cancel(id) { this.canceled.push(id) },
+  }
+  const store = new MemoryStore()
+  const workspaces = new WorkspaceManager({
+    root: '/tmp/dsh-im-bot-test',
+    mode: 'per_conversation',
+  })
+  const orchestrator = new TaskOrchestrator({
+    channel,
+    runtime,
+    store,
+    workspaces,
+    config: { foregroundSeconds, progressSeconds: 3600, directPerConversation },
+  })
+  return { orchestrator, channel, runtime, calls, store }
+}
+
+const message = (text = 'hello', id = 'm1') => ({
+  channelId: 'test',
+  conversationId: 'chat-1',
+  messageId: id,
+  text,
+  senderId: 'user-1',
+  principal: { id: 'user-1', isOwner: false },
+})
+
+async function waitFor(predicate, timeout = 1000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    if (predicate()) return
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  throw new Error('waitFor timeout')
+}
+
+test('default fast task sends result and marks done', async () => {
+  const { orchestrator, channel, calls } = makeOrchestrator()
+  const taskPromise = orchestrator.handleIncoming(message())
+  await waitFor(() => calls.length === 1)
+  calls[0].resolve({ ok: true, text: 'answer' })
+  const task = await taskPromise
+  assert.equal(task.status, 'done')
+  assert.deepEqual(channel.sent.at(-1).payload, { text: 'answer' })
+})
+
+test('default timeout becomes branch and final is delivered later', async () => {
+  const { orchestrator, channel, calls } = makeOrchestrator({ foregroundSeconds: 0.01 })
+  const task = await orchestrator.handleIncoming(message('slow', 'm2'))
+  assert.equal(task.runtimeType, 'branch')
+  assert.equal(task.status, 'background')
+  assert.match(channel.sent[0].payload.text, /运行时间长，智能体转后台继续/)
+  calls[0].resolve({ ok: true, text: 'later' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(orchestrator.status(task.id).status, 'done')
+  assert.equal(channel.sent.at(-1).payload.text, 'later')
+})
+
+test('duplicate incoming message is ignored', async () => {
+  const { orchestrator, calls } = makeOrchestrator()
+  const first = orchestrator.handleIncoming(message('hi', 'same'))
+  await waitFor(() => calls.length === 1)
+  const second = await orchestrator.handleIncoming(message('hi', 'same'))
+  assert.equal(second, null)
+  calls[0].resolve({ ok: true, text: 'ok' })
+  await first
+})
+
+test('direct tasks enforce per-conversation limit and can be canceled', async () => {
+  const { orchestrator, runtime } = makeOrchestrator({ directPerConversation: 1 })
+  const conversation = message('x').principal
+  const base = {
+    channelId: 'test', conversationId: 'chat-1', principal: conversation,
+  }
+  const first = await orchestrator.submitDirect({ conversation: base, text: 'one' })
+  await assert.rejects(
+    () => orchestrator.submitDirect({ conversation: base, text: 'two' }),
+    /后台任务/,
+  )
+  const canceled = await orchestrator.cancel(first.id)
+  assert.equal(canceled.status, 'canceled')
+  assert.equal(runtime.canceled.length, 1)
+})
+
+test('conversation key is namespaced', () => {
+  assert.equal(conversationKey({ channelId: 'lark', conversationId: 'oc_1' }), 'lark:oc_1')
+})

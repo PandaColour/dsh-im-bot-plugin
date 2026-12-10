@@ -1,0 +1,350 @@
+import { randomUUID } from 'node:crypto'
+import {
+  TASK_STATUS,
+  TASK_TYPES,
+  conversationKey,
+  errorText,
+  messageText,
+  nowIso,
+} from './contracts.js'
+
+const TIMEOUT = Symbol('timeout')
+
+function defaultLogger(level, message, meta) {
+  const line = `[task-orchestrator] ${message}`
+  if (level === 'error') console.error(line, meta || '')
+  else if (level === 'warn') console.warn(line, meta || '')
+}
+
+export class TaskOrchestrator {
+  constructor({
+    channel,
+    runtime,
+    store,
+    workspaces,
+    config = {},
+    clock = () => Date.now(),
+    logger = defaultLogger,
+  }) {
+    if (!channel) throw new Error('channel is required')
+    if (!runtime) throw new Error('runtime is required')
+    if (!store) throw new Error('store is required')
+    if (!workspaces) throw new Error('workspaces is required')
+    this.channel = channel
+    this.runtime = runtime
+    this.store = store
+    this.workspaces = workspaces
+    this.config = {
+      foregroundSeconds: 300,
+      progressSeconds: 1800,
+      directPerConversation: 2,
+      branchNotice: '运行时间长，智能体转后台继续...',
+      ...config,
+    }
+    this.clock = clock
+    this.log = logger
+    this.lanes = new Map()
+    this.tasks = new Map()
+    this.timers = new Set()
+    this.stopped = false
+  }
+
+  async handleIncoming(message) {
+    if (this.stopped) return null
+    const conversation = normalizeConversation(message)
+    const key = conversationKey(conversation)
+    if (this.store.markSeen(key, message.messageId)) return null
+    const text = messageText(message).trim()
+    if (!text) return null
+    if (await this._command(conversation, text)) return null
+    return this._serial(key, () => this._runDefault(conversation, text, message.messageId))
+  }
+
+  async submitDirect({ conversation, text, alias = '', source = 'agent' }) {
+    if (this.stopped) throw new Error('orchestrator is stopped')
+    const normalized = normalizeConversation(conversation)
+    const key = conversationKey(normalized)
+    const active = this.store.listTasks({ conversationKey: key })
+      .filter(task => task.runtimeType === TASK_TYPES.DIRECT)
+      .filter(task => [TASK_STATUS.QUEUED, TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(task.status))
+    if (active.length >= Number(this.config.directPerConversation)) {
+      throw new Error(`当前会话已有 ${active.length} 个后台任务`)
+    }
+    return this._serial(key, () => this._runDirect(normalized, text, alias, source))
+  }
+
+  async cancel(taskId) {
+    const task = this.tasks.get(taskId) || this.store.getTask(taskId)
+    if (!task) throw new Error(`task not found: ${taskId}`)
+    if ([TASK_STATUS.DONE, TASK_STATUS.FAILED, TASK_STATUS.CANCELED].includes(task.status)) {
+      return task
+    }
+    try {
+      await this.runtime.cancel(task.sessionId)
+    } catch (error) {
+      this.log('warn', 'cancel runtime failed', errorText(error))
+    }
+    const next = this._update(task, {
+      status: TASK_STATUS.CANCELED,
+      finishedAt: nowIso(this.clock),
+      error: 'canceled',
+    })
+    this._clearTaskTimers(taskId)
+    await this.channel.send(task.conversation, {
+      text: `后台任务已终止（Job ID: ${taskId}）。`,
+    }).catch(error => this.log('warn', 'cancel notice failed', errorText(error)))
+    return next
+  }
+
+  list({ conversationKey: key = '', status = '', runtimeType = '' } = {}) {
+    return this.store.listTasks({ conversationKey: key, status, runtimeType })
+  }
+
+  status(taskId) {
+    return this.tasks.get(taskId) || this.store.getTask(taskId)
+  }
+
+  async shutdown() {
+    this.stopped = true
+    for (const timer of this.timers) {
+      clearTimeout(timer)
+      clearInterval(timer)
+    }
+    this.timers.clear()
+    if (this.runtime.shutdown) await this.runtime.shutdown()
+  }
+
+  _serial(key, fn) {
+    const previous = this.lanes.get(key) || Promise.resolve()
+    const next = previous.catch(() => {}).then(fn)
+    this.lanes.set(key, next)
+    next.finally(() => {
+      if (this.lanes.get(key) === next) this.lanes.delete(key)
+    }).catch(() => {})
+    return next
+  }
+
+  async _runDefault(conversation, text, messageId) {
+    const key = conversationKey(conversation)
+    const workspace = await this.workspaces.ensure(conversation)
+    const binding = this.store.getConversation(key) || {}
+    const task = this._createTask({
+      runtimeType: TASK_TYPES.DEFAULT,
+      conversationKey: key,
+      conversation,
+      workspace,
+      alias: '',
+      messageId,
+    })
+    const started = this.runtime.start({
+      conversation,
+      workspace,
+      sessionId: binding.sessionId || '',
+      text,
+      direct: false,
+    })
+    const session = await started
+    if (session.sessionId) {
+      this.store.setConversation(key, { ...binding, workspace, sessionId: session.sessionId })
+    }
+    task.sessionId = session.sessionId || ''
+    this._save(task, { status: TASK_STATUS.RUNNING, startedAt: nowIso(this.clock) })
+
+    const timeout = new Promise(resolve => {
+      const timer = setTimeout(() => resolve(TIMEOUT), this.config.foregroundSeconds * 1000)
+      timer.unref?.()
+      this.timers.add(timer)
+      task._timeoutTimer = timer
+    })
+    let outcome
+    try {
+      outcome = await Promise.race([session.result, timeout])
+    } catch (error) {
+      return this._finish(task, { ok: false, error: errorText(error) })
+    }
+    if (task._timeoutTimer) {
+      clearTimeout(task._timeoutTimer)
+      this.timers.delete(task._timeoutTimer)
+    }
+
+    if (outcome === TIMEOUT) {
+      const value = this._save(task, {
+        status: TASK_STATUS.BACKGROUND,
+        runtimeType: TASK_TYPES.BRANCH,
+      })
+      await this.channel.send(conversation, {
+        text: `${this.config.branchNotice}（Job ID: ${task.id}）`,
+      }).catch(error => this.log('warn', 'branch notice failed', errorText(error)))
+      this._startProgress(task)
+      session.result.then(result => this._finish(task, result)).catch(error => {
+        this._finish(task, { ok: false, error: errorText(error) })
+      })
+      return value
+    }
+
+    return this._finish(task, outcome)
+  }
+
+  async _runDirect(conversation, text, alias, source) {
+    const key = conversationKey(conversation)
+    const workspace = await this.workspaces.ensure(conversation)
+    const task = this._createTask({
+      runtimeType: TASK_TYPES.DIRECT,
+      conversationKey: key,
+      conversation,
+      workspace,
+      alias,
+      messageId: '',
+    })
+    const started = await this.runtime.start({
+      conversation,
+      workspace,
+      sessionId: '',
+      text,
+      direct: true,
+    })
+    task.sessionId = started.sessionId || ''
+    this._save(task, { status: TASK_STATUS.RUNNING, startedAt: nowIso(this.clock) })
+    await this.channel.send(conversation, {
+      text: alias
+        ? `长任务已开始：${alias}（Job ID: ${task.id}）`
+        : `长任务已开始（Job ID: ${task.id}）`,
+    }).catch(error => this.log('warn', 'direct ack failed', errorText(error)))
+    this._startProgress(task)
+    started.result.then(result => this._finish(task, result)).catch(error => {
+      this._finish(task, { ok: false, error: errorText(error) })
+    })
+    return task
+  }
+
+  async _finish(task, result) {
+    if (task.status === TASK_STATUS.CANCELED || task.status === TASK_STATUS.DONE) return task
+    this._clearTaskTimers(task.id)
+    if (!result?.ok) {
+      const done = this._save(task, {
+        status: TASK_STATUS.FAILED,
+        finishedAt: nowIso(this.clock),
+        error: result?.error || 'task failed',
+      })
+      await this.channel.send(task.conversation, {
+        text: `任务失败（Job ID: ${task.id}）：${done.error}`,
+      }).catch(error => this.log('warn', 'failure notice failed', errorText(error)))
+      return done
+    }
+    const done = this._save(task, {
+      status: TASK_STATUS.DONE,
+      finishedAt: nowIso(this.clock),
+      error: '',
+    })
+    const text = String(result.text || '').trim()
+    if (text) {
+      await this.channel.send(task.conversation, { text }).catch(error => {
+        this.log('warn', 'final delivery failed', errorText(error))
+      })
+    }
+    return done
+  }
+
+  _startProgress(task) {
+    const interval = Number(this.config.progressSeconds) * 1000
+    if (!Number.isFinite(interval) || interval <= 0) return
+    const timer = setInterval(() => {
+      const current = this.tasks.get(task.id)
+      if (!current || ![TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(current.status)) {
+        this._clearTaskTimers(task.id)
+        return
+      }
+      this.channel.send(current.conversation, {
+        text: `后台任务「${current.alias || current.id}」仍在运行（Job ID: ${current.id}）。`,
+      }).catch(error => this.log('warn', 'progress failed', errorText(error)))
+    }, interval)
+    timer.unref?.()
+    this.timers.add(timer)
+    task._progressTimer = timer
+  }
+
+  _clearTaskTimers(taskId) {
+    const task = this.tasks.get(taskId)
+    if (!task) return
+    for (const key of ['_timeoutTimer', '_progressTimer']) {
+      const timer = task[key]
+      if (timer) {
+        clearTimeout(timer)
+        clearInterval(timer)
+        this.timers.delete(timer)
+        task[key] = null
+      }
+    }
+  }
+
+  _createTask({ runtimeType, conversationKey: key, conversation, workspace, alias, messageId }) {
+    const task = {
+      id: `task_${randomUUID()}`,
+      runtimeType,
+      conversationKey: key,
+      conversation,
+      workspace,
+      alias: String(alias || ''),
+      messageId: String(messageId || ''),
+      sessionId: '',
+      status: TASK_STATUS.QUEUED,
+      createdAt: nowIso(this.clock),
+      startedAt: '',
+      finishedAt: '',
+      error: '',
+    }
+    this.tasks.set(task.id, task)
+    this.store.setTask(task.id, task)
+    return task
+  }
+
+  _save(task, patch) {
+    Object.assign(task, patch)
+    this.tasks.set(task.id, task)
+    this.store.setTask(task.id, task)
+    return task
+  }
+
+  _update(task, patch) { return this._save(task, patch) }
+
+  async _command(conversation, text) {
+    const key = conversationKey(conversation)
+    const [cmd, id] = text.trim().split(/\s+/, 2)
+    if (cmd === '/status') {
+      const tasks = this.store.listTasks({ conversationKey: key })
+      const body = tasks.length
+        ? tasks.map(t => `${t.id}  ${t.runtimeType}  ${t.status}`).join('\n')
+        : '当前没有后台任务。'
+      await this.channel.send(conversation, { text: body })
+      return true
+    }
+    if (cmd === '/stop') {
+      if (!id) {
+        await this.channel.send(conversation, { text: '用法：/stop <job-id>' })
+        return true
+      }
+      try { await this.cancel(id) } catch (error) {
+        await this.channel.send(conversation, { text: `终止失败：${errorText(error)}` })
+      }
+      return true
+    }
+    return false
+  }
+}
+
+function normalizeConversation(message) {
+  const channelId = message.channelId
+  const conversationId = message.conversationId
+  const id = conversationKey({ channelId, conversationId })
+  return {
+    channelId: String(channelId),
+    conversationId: String(conversationId),
+    key: id,
+    kind: message.kind || 'private',
+    principal: {
+      id: String(message.principal?.id || message.senderId || 'anonymous'),
+      isOwner: Boolean(message.principal?.isOwner),
+    },
+    metadata: message.metadata || {},
+  }
+}

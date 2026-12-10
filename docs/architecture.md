@@ -1,0 +1,96 @@
+# Architecture
+
+```text
+Lark / WeCom
+     │
+     ▼
+dsh-bot-<channel>          channel adapter + admin surface
+     │  IncomingMessage
+     ▼
+dsh-task-orchestrator      task state machine
+     │  agent/session
+     ▼
+DSH Host (ctx.agents, ctx.sessions)
+```
+
+## Channel adapter
+
+Each `dsh-bot-*` package owns one transport:
+
+- receive platform events;
+- verify the platform request;
+- normalize messages;
+- send text/files/cards;
+- map platform conversation ids;
+- expose a settings/status page;
+- expose a setup/doctor CLI.
+
+It does not own task state, 5-minute switching, or direct jobs.
+
+## Task orchestrator
+
+`dsh-task-orchestrator` is channel-neutral. It owns:
+
+- conversation → session binding;
+- workspace allocation;
+- default, branch, direct task state;
+- foreground timeout;
+- progress messages;
+- cancellation;
+- task listing.
+
+It works with an abstract runtime:
+
+```js
+runtime.start({ conversation, workspace, sessionId, text, direct })
+runtime.cancel(sessionId)
+```
+
+The DSH adapter creates/resumes an Agent through `ctx.agents`, sends a
+follow-up message, and resolves the task at `turn/end`.
+
+## Workspace allocation
+
+The orchestrator creates a directory on the first message of a conversation:
+
+```text
+workspaceRoot/
+  lark/
+    oc_group/
+  wecom/
+    user_or_chat/
+```
+
+`mode` can be `shared`, `per_principal`, or `per_conversation`.
+Owner paths are configured explicitly.
+
+## State
+
+Runtime state is stored under:
+
+```text
+$DSH_HOME/im-bot/orchestrator.json
+```
+
+The DSH session log remains the execution source of truth. The JSON store
+contains only conversation bindings and task metadata. Writes use an atomic
+temporary file + rename; no file lock is required for one Host process.
+
+## Delivery state machine
+
+```text
+default
+  ├── result before timeout → send by handler
+  └── timeout
+        → notify "运行时间长，智能体转后台继续..."
+        → branch
+        → final result by orchestrator
+```
+
+`branch` is a delivery state on the same DSH session, not a new process.
+
+## One bot per profile
+
+Each profile should install one `dsh-bot-*` package. A second bot in the same
+profile would duplicate the orchestrator row. Use separate profiles and
+`DSH_HOME` directories for multiple bots.

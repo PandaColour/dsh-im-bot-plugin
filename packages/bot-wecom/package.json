@@ -1,0 +1,23 @@
+{
+  "name": "dsh-bot-wecom",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "WeCom (WeChat Work) channel for DeepSeek Harness IM bots",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./channel": "./src/channel.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "bin": { "dsh-bot-wecom": "./bin/setup.js" },
+  "files": ["index.js", "client.js", "bin", "src", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg"],
+  "dependencies": {
+    "dsh-task-orchestrator": "file:../task-orchestrator"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "immediately": false, "inject": [] }
+  }
+}

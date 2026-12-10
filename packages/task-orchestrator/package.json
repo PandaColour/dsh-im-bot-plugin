@@ -1,0 +1,18 @@
+{
+  "name": "dsh-task-orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Channel-neutral task lifecycle and session orchestration for DSH IM bots",
+  "exports": {
+    ".": "./index.js",
+    "./src/contracts.js": "./src/contracts.js",
+    "./src/orchestrator.js": "./src/orchestrator.js",
+    "./src/store.js": "./src/store.js",
+    "./src/workspace.js": "./src/workspace.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "src", "locale/*.json", "docs", "icon.svg"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

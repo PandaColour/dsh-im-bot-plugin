@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "企业微信机器人",
+    "description": "把企业微信应用消息和群聊接入 DeepSeek Harness，支持后台任务和独立工作目录。",
+    "detail": "docs/DETAIL.md"
+  }
+}
