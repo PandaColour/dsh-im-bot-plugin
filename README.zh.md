@@ -242,6 +242,29 @@ dsh --profile bot-lark
 
 详细流程见 [docs/install.md](docs/install.md)。
 
+## 响应根目录
+
+每个 bot 有一个响应根目录：
+
+```yaml
+responseRoot: /srv/lark-bot/workspaces
+```
+
+所有会话的响应和文件都在这个目录下：
+
+```text
+/srv/lark-bot/workspaces/lark/oc_xxx/
+/srv/lark-bot/workspaces/lark/ou_xxx/
+```
+
+模板 prompt 放在：
+
+```text
+/srv/lark-bot/workspaces/system_prompt.md
+```
+
+每个会话目录会记录 `.im-bot-root`，Agent 的 system prompt 会读取该根目录下的 `system_prompt.md`。修改模板后，已有会话会在下一次 prompt 组装时读取新模板。
+
 ## 上下文与隔离
 
 - owner 私聊可以访问项目根，这是管理员明确配置的结果；

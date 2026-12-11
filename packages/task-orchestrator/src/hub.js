@@ -1,4 +1,5 @@
 import { TaskOrchestrator } from './orchestrator.js'
+import { WorkspaceManager } from './workspace.js'
 
 export class TaskHub {
   constructor({ runtime, store, workspaces, config = {}, logger, schedule = null }) {
@@ -11,15 +12,18 @@ export class TaskHub {
     this.channels = new Map()
   }
 
-  forChannel(channel) {
+  forChannel(channel, workspaceConfig = null) {
     if (!channel?.id) throw new Error('channel.id is required')
     let orchestrator = this.channels.get(channel.id)
     if (!orchestrator) {
+      const workspaces = workspaceConfig?.root
+        ? new WorkspaceManager(workspaceConfig)
+        : this.workspaces
       orchestrator = new TaskOrchestrator({
         channel,
         runtime: this.runtime,
         store: this.store,
-        workspaces: this.workspaces,
+        workspaces,
         config: this.config,
         logger: this.logger,
         schedule: this.schedule,

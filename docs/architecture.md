@@ -49,6 +49,12 @@ runtime.cancel(sessionId)
 The DSH adapter creates/resumes an Agent through `ctx.agents`, sends a
 follow-up message, and resolves the task at `turn/end`.
 
+## Response root and prompt template
+
+Each bot has its own response root. Conversation workspaces live below it,
+and `system_prompt.md` at the root is injected into each Agent prompt. The
+per-conversation `.im-bot-root` marker points back to that root.
+
 ## Workspace allocation
 
 The orchestrator creates a directory on the first message of a conversation:

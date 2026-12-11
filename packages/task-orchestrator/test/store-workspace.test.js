@@ -41,3 +41,10 @@ test('owner path override wins', () => {
     '/srv/project',
   )
 })
+
+test('conversation workspace records its response root marker', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-root-'))
+  const manager = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
+  const target = await manager.ensure({ channelId: 'lark', conversationId: 'chat', principal: { id: 'u' } })
+  assert.equal(fs.readFileSync(path.join(target, '.im-bot-root'), 'utf8'), dir)
+})

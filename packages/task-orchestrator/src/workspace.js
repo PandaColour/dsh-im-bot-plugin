@@ -19,6 +19,9 @@ export class WorkspaceManager {
   async ensure(conversation) {
     const target = this.resolve(conversation)
     await fs.mkdir(target, { recursive: true })
+    if (target !== this.root) {
+      await fs.writeFile(path.join(target, '.im-bot-root'), this.root, { flag: 'w' }).catch(() => {})
+    }
     return target
   }
 

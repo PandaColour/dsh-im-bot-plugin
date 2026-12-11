@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { LarkChannel } from './src/channel.js'
 import { AdminServer, loadSettings } from 'dsh-task-orchestrator/src/admin.js'
+import { WorkspaceManager } from 'dsh-task-orchestrator/src/workspace.js'
 
 export const name = 'dsh-bot-lark'
 export const inject = ['tasks']
@@ -12,6 +13,7 @@ export function apply(ctx, config = {}) {
   const settingsFile = path.join(home, 'im-bot', 'bot-lark.json')
   const defaults = {
     profile: config.profile || '',
+    responseRoot: config.responseRoot || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web', 'lark'),
     larkCli: config.larkCli || 'lark-cli',
     larkCliHome: config.larkCliHome || '',
     brand: config.brand || 'lark',
@@ -20,7 +22,10 @@ export function apply(ctx, config = {}) {
     ownerNames: config.ownerNames || '',
     privateGroups: config.group?.privateGroups || [],
   }
-  const settings = loadSettings(settingsFile, defaults)
+  const settings = loadSettings(settingsFile, {
+    ...defaults,
+    responseRoot: defaults.responseRoot,
+  })
   const channel = new LarkChannel({
     id: 'lark',
     larkCli: settings.larkCli,
@@ -30,7 +35,10 @@ export function apply(ctx, config = {}) {
     group: settings.group || {},
     env: process.env,
   })
-  const orchestrator = ctx.tasks.forChannel(channel)
+  const orchestrator = ctx.tasks.forChannel(channel, {
+    root: settings.responseRoot,
+    mode: 'per_conversation',
+  })
   channel.on('message', message => {
     orchestrator.handleIncoming(message).catch(error => {
       console.error('[dsh-bot-lark] handle message failed:', error)
@@ -49,12 +57,12 @@ export function apply(ctx, config = {}) {
     host: '127.0.0.1',
     port: Number(config.admin?.port || 0),
     fields: [
+      { key: 'responseRoot', label: 'Response root directory', type: 'text' },
       { key: 'larkCli', label: 'lark-cli executable', type: 'text' },
       { key: 'brand', label: 'Brand', type: 'select', options: [{ value: 'lark', label: 'Lark 国际版' }, { value: 'feishu', label: '国内飞书' }] },
       { key: 'appId', label: 'Lark App ID', type: 'text' },
       { key: 'appSecret', label: 'Lark App Secret (write-only)', type: 'password', secret: true },
       { key: 'ownerNames', label: 'Owner Lark/飞书 姓名 (comma separated)', type: 'textarea' },
-      { key: 'replyOnMention', label: 'Group requires @ mention', type: 'boolean' },
       { key: 'privateGroups', label: 'Private-style group chat ids (comma separated)', type: 'textarea' },
     ],
     resolveOwner: name => resolveOwner(name, channel.larkCli, channel.larkCliHome),
@@ -70,6 +78,7 @@ export function apply(ctx, config = {}) {
       }
       const owners = Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean)
       const privateGroups = next.privateGroups
+      if (next.responseRoot) orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot, mode: 'per_conversation' })
       channel.applySettings({
         profile: next.profile,
         larkCli: next.larkCli,

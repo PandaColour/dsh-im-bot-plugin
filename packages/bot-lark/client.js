@@ -30,6 +30,7 @@ window.__ModuleLoader__.load({
       .lark-settings .hint { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; margin-top: 4px; }
     `
     const FIELDS = [
+      ['responseRoot', '响应根目录（所有响应和模板都放这里）', 'text'],
       ['larkCli', 'lark-cli 可执行文件路径', 'text'],
       ['brand', 'Lark 品牌', 'select'],
       ['appId', 'App ID', 'text'],

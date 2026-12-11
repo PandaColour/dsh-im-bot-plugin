@@ -2,6 +2,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { WecomChannel, resolveWecomUser } from './src/channel.js'
 import { AdminServer, loadSettings } from 'dsh-task-orchestrator/src/admin.js'
+import { WorkspaceManager } from 'dsh-task-orchestrator/src/workspace.js'
 
 export const name = 'dsh-bot-wecom'
 export const inject = ['tasks']
@@ -10,6 +11,7 @@ export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
   const settingsFile = path.join(home, 'im-bot', 'bot-wecom.json')
   const defaults = {
+    responseRoot: config.responseRoot || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web', 'wecom'),
     corpId: config.corpId || '',
     corpSecret: config.corpSecret || '',
     agentId: config.agentId || '',
@@ -41,7 +43,10 @@ export function apply(ctx, config = {}) {
       path: settings.path || '/wecom',
       apiBase: settings.apiBase || 'https://qyapi.weixin.qq.com',
     })
-    const task = ctx.tasks.forChannel(next)
+    const task = ctx.tasks.forChannel(next, {
+      root: settings.responseRoot,
+      mode: 'per_conversation',
+    })
     next.on('message', message => {
       task.handleIncoming(message).catch(error => {
         console.error('[dsh-bot-wecom] handle message failed:', error)
@@ -62,6 +67,7 @@ export function apply(ctx, config = {}) {
     host: '127.0.0.1',
     port: Number(config.admin?.port || 0),
     fields: [
+      { key: 'responseRoot', label: 'Response root directory', type: 'text' },
       { key: 'corpId', label: 'Corp ID', type: 'text' },
       { key: 'corpSecret', label: 'Corp secret', type: 'password' },
       { key: 'agentId', label: 'Agent ID', type: 'text' },
@@ -79,6 +85,9 @@ export function apply(ctx, config = {}) {
     }, name),
     onSave: async next => {
       settings = next
+      if (orchestrator && next.responseRoot) {
+        orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot, mode: 'per_conversation' })
+      }
       if (!channel && next.corpId && next.corpSecret && next.agentId && next.token && next.encodingAESKey) {
         channel = createChannel()
         orchestrator = ctx.tasks.forChannel(channel)

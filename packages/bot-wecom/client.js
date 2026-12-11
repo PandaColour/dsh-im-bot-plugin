@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
       .wecom-settings .err { color: var(--dsw-alias-state-error-primary); font-size: 14px; }
     `
     const FIELDS = [
+      ['responseRoot', '响应根目录（所有响应和模板都放这里）', 'text'],
       ['corpId', 'Corp ID', 'text'],
       ['corpSecret', 'Corp Secret（只写）', 'password'],
       ['agentId', 'Agent ID', 'text'],
