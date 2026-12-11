@@ -1,6 +1,6 @@
 {
   "name": "dsh-bot-wecom",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "type": "module",
   "description": "WeCom (WeChat Work) channel for DeepSeek Harness IM bots",

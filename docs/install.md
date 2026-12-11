@@ -140,7 +140,7 @@ The orchestrator exposes `direct_submit`, `direct_status`, and
 
 ## 6. Notes
 
-- Do not expose the admin page to Lark users.
+- Settings are served from the DSH Web port; do not expose the Web UI to Lark users.
 - Keep App Secret in lark-cli/DSH credentials, not in source control.
 - Back up `orchestrator.json` and the workspace root.
 - Use one profile/DSH_HOME per bot application.

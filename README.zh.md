@@ -137,20 +137,20 @@ group:
 
 当前提供：
 
-- DSH 官方 Web 的 **设置 → Lark 机器人** 页面；
 - DSH Web 的 **设置 → Lark 机器人 / 企业微信机器人**；
 - `/status`：当前会话的任务列表；
 - `/stop <job-id>`：终止当前会话的后台任务；
 - task JSON 状态文件：可由运维读取；
 - channel 日志和 Host 日志。
 
-官方 Web 设置页只需要 App ID / App Secret / 品牌 / Owner 姓名；lark-cli 的凭据 profile 和 HOME 由插件内部管理。本地管理页也可直接打开：
+设置页通过 DSH Web 同端口 API 读写：
 
 ```text
-http://127.0.0.1:3081/
+http://127.0.0.1:3080/
+  → 设置 → Lark 机器人 / 企业微信机器人
 ```
 
-两者都只绑定 localhost。
+不再单独监听 3081 / 3082。设置页只需要 App ID / App Secret / 品牌 / Owner 姓名；lark-cli 的凭据 profile 和 HOME 由插件内部管理。
 
 owner 控制全局的方式是：
 
@@ -184,7 +184,7 @@ DeepSeek Harness
 - 私聊 / 群聊 / @ 判断；
 - 文本、文件、图片、卡片发送；
 - 撤回、更新、群事件；
-- 本地管理页；
+- DSH Web 设置页；
 - setup / doctor CLI。
 
 ### dsh-bot-wecom
@@ -192,7 +192,7 @@ DeepSeek Harness
 - 企业微信回调服务器；
 - 签名校验和 AES 解密；
 - 文本、文件、图片发送；
-- 本地管理页；
+- DSH Web 设置页；
 - setup / doctor CLI。
 
 ### dsh-task-orchestrator
@@ -408,7 +408,7 @@ npm run release:prepare
 - 需要真实 Lark / 企业微信凭据做端到端验证；
 - 群解散、机器人移除后的 workspace 清理仍需补齐；
 - 跨会话统一任务大盘尚未实现；
-- 本地管理页不是 DSH 原生 Settings slot；
+- 设置页通过 DSH Web 同端口 API，不提供独立管理端口；
 - 一个 bot 一个 profile，多 bot 使用独立 `DSH_HOME`。
 
 ## 相关文档

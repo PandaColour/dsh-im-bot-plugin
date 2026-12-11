@@ -145,7 +145,7 @@ export class AdminServer {
 <html><head><meta charset="utf-8"><title>${esc(this.title)}</title>
 <style>body{font:14px system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6}label{display:block;margin:14px 0}input:not([type=checkbox]),textarea{display:block;width:100%;padding:8px;box-sizing:border-box}button{padding:8px 18px}</style>
 </head><body><h1>${esc(this.title)}</h1>
-<p>This local admin page writes only to the bot settings file. Bind it to localhost.</p>
+<p>This handler is embedded by DSH Web settings routes; it does not open a separate port.</p>
 <form id="f">${fields}<button type="submit">Save</button></form>
 <pre id="out"></pre>
 <script>

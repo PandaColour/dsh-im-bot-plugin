@@ -7,7 +7,7 @@
 Lark / WeCom
      │
      ▼
-dsh-bot-<channel>          channel adapter + admin surface
+dsh-bot-<channel>          channel adapter + DSH Web settings surface
      │  IncomingMessage
      ▼
 dsh-task-orchestrator      task state machine

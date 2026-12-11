@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
         fetch(`${ADMIN}/config`).then(r => r.json()).then(data => {
           if (!data.ok) throw new Error(data.error || '读取失败')
           setConfig(data.config)
-        }).catch(err => setError(`无法连接本地管理服务（${ADMIN}）：${err.message}`))
+        }).catch(err => setError(`无法连接机器人设置接口（${ADMIN}）：${err.message}`))
       }, [])
       if (error) return h('section', { className: 'wecom-settings' }, h('style', null, CSS), h('h1', null, '企业微信机器人'), h('p', { className: 'err' }, error))
       if (!config) return h('section', { className: 'wecom-settings' }, h('style', null, CSS), h('p', { className: 'desc' }, '加载中…'))
