@@ -127,9 +127,18 @@ function runLark(larkCli, args, { input = '', larkCliHome = '', profile = '' } =
 }
 
 async function resolveOwner(name, larkCli, larkCliHome, profile) {
-  const out = await runLark(larkCli || 'lark-cli', [
-    'contact', '+search-user', '--query', String(name), '--as', 'user', '--format', 'json',
-  ], { larkCliHome, profile })
+  const args = ['contact', '+search-user', '--query', String(name), '--as', 'user', '--format', 'json']
+  let out
+  try {
+    out = await runLark(larkCli || 'lark-cli', args, { larkCliHome, profile })
+  } catch (error) {
+    if (!/need_user_authorization|token_missing|user_authorization|auth login/i.test(String(error?.message || error))) {
+      throw error
+    }
+    const fallbackHome = process.env.LARK_CLI_HOME || path.join(os.homedir(), '.lark-cli')
+    if (path.resolve(fallbackHome) === path.resolve(larkCliHome || '')) throw error
+    out = await runLark(larkCli || 'lark-cli', args, { larkCliHome: fallbackHome, profile: '' })
+  }
   const data = JSON.parse(out)
   const user = data?.data?.users?.[0]
   if (!user?.open_id) throw new Error(`未找到用户：${name}`)
