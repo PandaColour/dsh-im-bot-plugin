@@ -30,8 +30,6 @@ window.__ModuleLoader__.load({
       .lark-settings .hint { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; margin-top: 4px; }
     `
     const FIELDS = [
-      ['profile', 'lark-cli profile（可选，默认留空）', 'text'],
-      ['larkCliHome', 'lark-cli HOME 路径（可选，默认留空）', 'text'],
       ['larkCli', 'lark-cli 可执行文件路径', 'text'],
       ['brand', 'Lark 品牌', 'select'],
       ['appId', 'App ID', 'text'],
@@ -77,7 +75,7 @@ window.__ModuleLoader__.load({
         h('style', null, CSS),
         h('h1', null, 'Lark 机器人'),
         h('p', { className: 'desc' }, '保存后会更新本地设置并重启 Lark channel。App Secret 只传给 lark-cli，不写入设置文件。'),
-        h('p', { className: 'hint' }, 'lark-cli profile 是凭据 profile，不是 HOME；需要独立机器人环境时填写 lark-cli HOME。'),
+        h('p', { className: 'hint' }, '凭据 profile 和 lark-cli HOME 由插件内部管理；这里只需要填写 App ID 和 App Secret。'),
         h('form', { onSubmit: save },
           FIELDS.map(([key, label, type]) => h('label', { className: 'field', key },
             h('span', null, label),

@@ -81,7 +81,8 @@ Edit:
 $DSH_HOME/profiles/bot-lark/cordis.patch.yml
 ```
 
-Lark example:
+Lark settings page: App ID, App Secret, brand, owner names. The lark-cli
+credential profile and home are implementation details managed by the plugin.
 
 ```yaml
 - id: bot-lark

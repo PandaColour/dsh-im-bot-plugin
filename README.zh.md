@@ -124,7 +124,7 @@ group:
 - task JSON 状态文件：可由运维读取；
 - channel 日志和 Host 日志。
 
-官方 Web 设置页通过本机管理接口保存配置；本地管理页也可直接打开：
+官方 Web 设置页只需要 App ID / App Secret / 品牌 / Owner 姓名；lark-cli 的凭据 profile 和 HOME 由插件内部管理。本地管理页也可直接打开：
 
 ```text
 http://127.0.0.1:3081/

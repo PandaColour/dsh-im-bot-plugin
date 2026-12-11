@@ -50,8 +50,6 @@ export function apply(ctx, config = {}) {
     host: '127.0.0.1',
     port: Number(config.admin?.port || 0),
     fields: [
-      { key: 'profile', label: 'lark-cli profile (optional; empty uses default)', type: 'text' },
-      { key: 'larkCliHome', label: 'lark-cli HOME path (optional)', type: 'text' },
       { key: 'larkCli', label: 'lark-cli executable', type: 'text' },
       { key: 'brand', label: 'Brand', type: 'select', options: [{ value: 'lark', label: 'Lark 国际版' }, { value: 'feishu', label: '国内飞书' }] },
       { key: 'appId', label: 'Lark App ID', type: 'text' },
