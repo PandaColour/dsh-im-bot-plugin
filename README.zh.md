@@ -329,6 +329,26 @@ other 私聊和群聊的 Agent 会注册 `tools/pre-execute` 闸门：
 - 默认不同会话不共享文件；
 - 真正的进程/文件权限仍由 DSH profile、sandbox 和 permission policy 决定。
 
+## 后台 direct 与耗时参考
+
+主 Agent 判断任务预计超过 **5 分钟** 时，使用 `direct_submit` 投递后台任务；5 分钟与前台转 branch 的阈值一致。
+
+每次 branch / direct 完成都会刷新会话目录下的：
+
+```text
+任务耗时参考.md
+```
+
+包含：
+
+- branch + direct 合并样本；
+- 最近 50 次；
+- 中位数、p90、最长耗时；
+- 按任务类型（分析报告、数据采集、工程执行等）的 p50/p90；
+- 下一次任务是否建议 direct。
+
+当前分类是本地关键词归类，不调用模型；Python 版的每 10/50 次 LLM 归类尚未迁移。
+
 ## 常用命令
 
 ```text

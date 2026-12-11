@@ -8,7 +8,7 @@ import {
   nowIso,
 } from './contracts.js'
 import { FINAL_ANSWER_CORRECTION, parseFinalAnswer } from './final-answer.js'
-import { buildScheduledPrompt } from './scheduled.js'
+import { DurationStats } from './duration-stats.js'
 
 const TIMEOUT = Symbol('timeout')
 
@@ -51,6 +51,7 @@ export class TaskOrchestrator {
     this.log = logger
     this.scheduleService = schedule
     this.scheduler = scheduler
+    this.durationStats = new DurationStats({ store })
     this.scheduleDisposers = new Set()
     this.lanes = new Map()
     this.tasks = new Map()
@@ -175,6 +176,7 @@ export class TaskOrchestrator {
       workspace,
       alias: '',
       messageId,
+      command: text,
     })
     const started = this.runtime.start({
       conversation,
@@ -239,6 +241,7 @@ export class TaskOrchestrator {
       workspace,
       alias,
       messageId: '',
+      command: text,
     })
     const started = await this.runtime.start({
       conversation,
@@ -343,6 +346,7 @@ export class TaskOrchestrator {
       finishedAt: nowIso(this.clock),
       error: '',
     })
+    this.durationStats.record(done)
     if (result.answer) {
       if (!result.answer.action) return done
       await this.channel.send(task.conversation, answerPayload(result.answer)).catch(error => {
@@ -391,7 +395,7 @@ export class TaskOrchestrator {
     }
   }
 
-  _createTask({ runtimeType, conversationKey: key, conversation, workspace, alias, messageId }) {
+  _createTask({ runtimeType, conversationKey: key, conversation, workspace, alias, messageId, command = '' }) {
     const task = {
       id: `task_${randomUUID()}`,
       runtimeType,
@@ -400,6 +404,7 @@ export class TaskOrchestrator {
       workspace,
       alias: String(alias || ''),
       messageId: String(messageId || ''),
+      command: String(command || '').slice(0, 500),
       sessionId: '',
       status: TASK_STATUS.QUEUED,
       createdAt: nowIso(this.clock),

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { messageText } from './contracts.js'
 import { SCHEDULE_CLI_SECTION } from './scheduled.js'
+import { DIRECT_SECTION } from './duration-stats.js'
 
 function textOfMessage(message) {
   if (!message) return ''
@@ -35,7 +36,7 @@ function readResponseTemplate(context) {
   }
 }
 
-function installImPrompt(agentCtx) {
+function installImPrompt(agentCtx, { direct = false } = {}) {
   if (!agentCtx?.systemPrompt?.section) return
   agentCtx.systemPrompt.section({
     name: 'im-bot:response-template',
@@ -55,6 +56,14 @@ function installImPrompt(agentCtx) {
     interpolate: false,
     text: SCHEDULE_CLI_SECTION,
   })
+  if (!direct) {
+    agentCtx.systemPrompt.section({
+      name: 'im-bot:direct-guidance',
+      order: 1700,
+      interpolate: false,
+      text: DIRECT_SECTION,
+    })
+  }
 }
 
 function userMessage(text) {
@@ -95,13 +104,13 @@ export class DshAgentRuntime {
       if (!direct && sessionId) {
         handle = await this.ctx.agents.resume({
           resumeSessionId: id,
-          setup: agentCtx => installImPrompt(agentCtx),
+          setup: agentCtx => installImPrompt(agentCtx, { direct }),
         })
       } else {
         handle = await this.ctx.agents.create({
           sessionId: id,
           meta: { cwd: workspace },
-          setup: agentCtx => installImPrompt(agentCtx),
+          setup: agentCtx => installImPrompt(agentCtx, { direct }),
         })
       }
       this.handles.set(id, handle)
