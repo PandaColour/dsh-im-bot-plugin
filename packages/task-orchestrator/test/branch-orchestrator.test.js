@@ -88,3 +88,40 @@ test('branch fork limit returns activated=false without failing A', async () => 
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'ok' }) })
   await pending
 })
+
+test('concurrent agent fork and timeout use one lock and create only one child', async () => {
+  const channel = { id: 'test', sent: [], async send(_c, payload) { this.sent.push(payload) } }
+  const calls = []
+  let forks = 0
+  const runtime = {
+    start(input) {
+      const d = deferred(); calls.push({ input, ...d })
+      return Promise.resolve({ sessionId: 'session-A', result: d.promise, cancel() {} })
+    },
+    getSession() { return {} },
+    async cancel() {},
+  }
+  const branch = {
+    available: true,
+    async fork() { forks += 1; await new Promise(r => setTimeout(r, 20)); return 'session-B' },
+  }
+  const orchestrator = new TaskOrchestrator({
+    channel, runtime, store: new MemoryStore(), branch,
+    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-race-test', mode: 'per_conversation' }),
+    config: { foregroundSeconds: 0.01, progressSeconds: 3600 },
+  })
+  const pending = orchestrator.handleIncoming({
+    channelId: 'test', conversationId: 'chat', messageId: 'm-race', text: 'slow',
+    senderId: 'u', principal: { id: 'u', isOwner: false },
+  })
+  await waitFor(() => calls.length === 1)
+  const results = await Promise.all([
+    orchestrator.forkForSession('session-A', { trigger: 'agent' }),
+    orchestrator.forkForSession('session-A', { trigger: 'timeout' }),
+  ])
+  assert.equal(forks, 1)
+  assert.equal(results.filter(item => item.activated && !item.already).length, 1)
+  assert.ok(results.some(item => item.already === true))
+  calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
+  await pending
+})
