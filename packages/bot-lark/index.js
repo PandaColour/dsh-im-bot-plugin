@@ -18,7 +18,6 @@ export function apply(ctx, config = {}) {
     appId: config.appId || '',
     owners: config.owners || [],
     ownerNames: config.ownerNames || '',
-    replyOnMention: config.group?.replyOnMention !== false,
     privateGroups: config.group?.privateGroups || [],
   }
   const settings = loadSettings(settingsFile, defaults)
@@ -77,7 +76,6 @@ export function apply(ctx, config = {}) {
         larkCliHome: next.larkCliHome,
         owners,
         group: {
-          replyOnMention: next.replyOnMention !== false,
           privateGroups: Array.isArray(privateGroups) ? privateGroups : String(privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
         },
       })

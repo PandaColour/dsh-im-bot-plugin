@@ -51,7 +51,7 @@ export class LarkChannel extends EventEmitter {
     this.profile = profile
     this.larkCliHome = larkCliHome
     this.owners = new Set(owners)
-    this.group = { replyOnMention: true, privateGroups: [], ...group }
+    this.group = { privateGroups: [], ...group }
     this.env = { ...env }
     if (profile) this.env.LARK_CLI_PROFILE = profile
     if (larkCliHome) this.env.LARK_CLI_HOME = larkCliHome
@@ -66,7 +66,7 @@ export class LarkChannel extends EventEmitter {
     this.larkCli = String(larkCli || 'lark-cli')
     this.larkCliHome = String(larkCliHome || '')
     this.owners = new Set(owners)
-    this.group = { replyOnMention: true, privateGroups: [], ...group }
+    this.group = { privateGroups: [], ...group }
     if (this.profile) this.env.LARK_CLI_PROFILE = this.profile
     else delete this.env.LARK_CLI_PROFILE
     if (this.larkCliHome) this.env.LARK_CLI_HOME = this.larkCliHome
@@ -179,11 +179,13 @@ export class LarkChannel extends EventEmitter {
     const senderId = String(sender?.sender_id?.open_id || sender?.sender_id || message?.sender_id || event?.sender_id || '')
     if (!chatId || !messageId || !senderId) return
     const isGroup = chatType === 'group'
-    if (isGroup && this.group.replyOnMention !== false) {
-      const mentions = message?.mentions || event?.mentions || []
-      const mentioned = this.botOpenId && mentions.some(item => String(item?.id?.open_id || item?.id || '') === this.botOpenId)
-      const inPrivateGroup = this.group.privateGroups.includes(chatId)
-      if (!mentioned && !inPrivateGroup) return
+    if (isGroup) {
+      const inPrivateGroup = (this.group.privateGroups || []).includes(chatId)
+      if (!inPrivateGroup) {
+        const mentions = message?.mentions || event?.mentions || []
+        const mentioned = this.botOpenId && mentions.some(item => String(item?.id?.open_id || item?.id || '') === this.botOpenId)
+        if (!mentioned) return
+      }
     }
     const messageType = String(message?.message_type || event?.message_type || 'text')
     if (!['text', 'post'].includes(messageType)) return

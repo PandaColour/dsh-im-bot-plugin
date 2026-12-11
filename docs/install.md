@@ -91,8 +91,7 @@ credential profile and home are implementation details managed by the plugin.
     profile: bot-lark
     owners: [ou_xxx]
     group:
-      replyOnMention: true
-      privateGroups: []
+          privateGroups: []
 ```
 
 Or start the local admin page by setting `admin.port` in the bot row, then open

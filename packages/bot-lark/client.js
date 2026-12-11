@@ -88,10 +88,6 @@ window.__ModuleLoader__.load({
                 )
                 : h('input', { type, value: valueOf(config[key]), onChange: e => set(key, e.target.value) }),
           )),
-          h('label', { className: 'check' },
-            h('input', { type: 'checkbox', checked: config.replyOnMention !== false, onChange: e => set('replyOnMention', e.target.checked) }),
-            '群聊需要 @ 机器人',
-          ),
           h('div', { className: 'actions' },
             h('button', { type: 'submit', disabled: busy }, busy ? '保存中…' : '保存'),
             saved ? h('span', { className: 'ok' }, saved) : null,

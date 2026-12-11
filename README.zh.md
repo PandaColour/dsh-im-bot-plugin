@@ -91,7 +91,6 @@ $DSH_HOME/im-bot/workspaces/
 
 ```yaml
 group:
-  replyOnMention: true
   privateGroups: []
 ```
 
@@ -225,8 +224,7 @@ lark:
   owners:
     - ou_owner
   group:
-    replyOnMention: true
-    privateGroups: []
+      privateGroups: []
 
 workspace:
   mode: per_conversation

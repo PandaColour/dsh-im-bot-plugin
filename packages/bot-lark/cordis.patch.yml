@@ -20,5 +20,4 @@
           port: 3081
         owners: []
         group:
-          replyOnMention: true
-          privateGroups: []
+            privateGroups: []
