@@ -110,9 +110,10 @@ export function apply(ctx, config = {}) {
     },
   })
 
-  const disposeAdmin = registerAdminRoutes(ctx.get?.('webServer'), admin)
+  ctx.inject(['webServer'], webCtx => {
+    webCtx.effect(() => registerAdminRoutes(webCtx.webServer, admin))
+  })
   ctx.effect(() => async () => {
-    disposeAdmin()
     await admin.stop()
     if (channel) await channel.stop()
   })

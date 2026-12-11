@@ -38,7 +38,7 @@ window.__ModuleLoader__.load({
       const [saved, setSaved] = React.useState('')
       const [busy, setBusy] = React.useState(false)
       React.useEffect(() => {
-        fetch(`${ADMIN}/api/config`).then(r => r.json()).then(data => {
+        fetch(`${ADMIN}/config`).then(r => r.json()).then(data => {
           if (!data.ok) throw new Error(data.error || '读取失败')
           setConfig(data.config)
         }).catch(err => setError(`无法连接本地管理服务（${ADMIN}）：${err.message}`))
@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
         const payload = { ...config }
         if (typeof payload.ownerNames === 'string') payload.ownerNames = payload.ownerNames.split(',').map(x => x.trim()).filter(Boolean)
         try {
-          const response = await fetch(`${ADMIN}/api/config`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+          const response = await fetch(`${ADMIN}/config`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
           const data = await response.json()
           if (!response.ok || !data.ok) throw new Error(data.error || '保存失败')
           setConfig(data.config); setSaved('已保存，channel 正在重载。')

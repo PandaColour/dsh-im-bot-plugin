@@ -102,9 +102,10 @@ export function apply(ctx, config = {}) {
   })
 
   channel.start().catch(error => console.error('[dsh-bot-lark] start failed:', error))
-  const disposeAdmin = registerAdminRoutes(ctx.get?.('webServer'), admin)
+  ctx.inject(['webServer'], webCtx => {
+    webCtx.effect(() => registerAdminRoutes(webCtx.webServer, admin))
+  })
   ctx.effect(() => async () => {
-    disposeAdmin()
     await admin.stop()
     await channel.stop()
   })
