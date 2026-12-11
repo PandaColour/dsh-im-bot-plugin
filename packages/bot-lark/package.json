@@ -1,6 +1,6 @@
 {
   "name": "dsh-bot-lark",
-  "version": "0.3.9",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Lark/Feishu channel for DeepSeek Harness IM bots",

@@ -133,7 +133,7 @@ Verify:
 
 - `/status` lists tasks.
 - `/stop <job-id>` cancels a direct or branch task.
-- `/schedule <seconds> <instruction>` creates a DSH schedule task.
+- `/schedule <seconds> <instruction>` writes a workspace `scheduled.json`; the Host launches a headless DSH process when due.
 
 The orchestrator exposes `direct_submit`, `direct_status`, and
 `direct_cancel` to agents when the DSH tools service is loaded.

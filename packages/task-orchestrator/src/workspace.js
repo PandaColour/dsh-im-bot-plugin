@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 function safeSegment(value, fallback = 'unknown') {
   const text = String(value ?? '').trim()
@@ -20,6 +21,7 @@ export class WorkspaceManager {
     const target = this.resolve(conversation)
     const existed = await exists(target)
     await fs.mkdir(target, { recursive: true })
+    await copyScheduleCli(target)
     await fs.mkdir(path.join(this.root, 'base-env'), { recursive: true }).catch(() => {})
     if (target !== this.root) {
       await fs.writeFile(path.join(target, '.im-bot-root'), this.root, { flag: 'w' }).catch(() => {})
@@ -53,6 +55,13 @@ export class WorkspaceManager {
 
 async function exists(target) {
   try { await fs.access(target); return true } catch { return false }
+}
+
+async function copyScheduleCli(target) {
+  try {
+    const source = fileURLToPath(new URL('../bin/schedule_cli.js', import.meta.url))
+    await fs.copyFile(source, path.join(target, '.lark_schedule_cli.js'))
+  } catch {}
 }
 
 async function copyBaseEnv(root, target) {

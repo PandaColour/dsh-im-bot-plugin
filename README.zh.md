@@ -204,7 +204,9 @@ DeepSeek Harness
 - 30 分钟进度；
 - 取消、状态、任务持久化；
 - agent direct 工具；
-- DSH schedule 接入。
+- 会话级 scheduled.json；
+- 到点拉起独立 dsh headless；
+- Node 版 .lark_schedule_cli.js。
 
 安装 bot 插件会自动带入 orchestrator。
 
@@ -332,16 +334,20 @@ other 私聊和群聊的 Agent 会注册 `tools/pre-execute` 闸门：
 ```text
 /status                 当前会话任务
 /stop <job-id>          终止任务
-/schedule <秒数> <内容>  创建 DSH 定时任务
+/schedule <秒数> <内容>  创建定时任务（写入 scheduled.json）
 ```
 
-agent 工具：
+定时任务脚本：
 
 ```text
-direct_submit
-direct_status
-direct_cancel
+node .lark_schedule_cli.js add --type once --count 10 --command "..."
+node .lark_schedule_cli.js add --type cycle --count 5 --interval 5 --command "..."
+node .lark_schedule_cli.js list
+node .lark_schedule_cli.js remove --id st_xxx
+node .lark_schedule_cli.js clear --yes
 ```
+
+到点后由 Host 在会话工作目录拉起一次性 `dsh --profile headless`，任务 prompt 包含命令和建议脚本，不占用聊天 session。
 
 ## final_answer 处理
 

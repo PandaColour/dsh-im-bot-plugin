@@ -99,13 +99,14 @@ temporary file + rename; no file lock is required for one Host process.
 
 ## Admin and schedule
 
-Each bot serves an optional localhost-only settings form. Saving writes a JSON
-settings file and restarts the channel. The page is delivered by the Host
-plugin, not by a DSH Web slot, so it does not depend on the Web client.
+Bot settings are served by the DSH Web server under `/api/im-bot/*`; no extra
+management ports exist.
 
-When `@deepseek-ai/dsh-schedule` is present, `/schedule` creates a Host task
-targeting the conversation's existing Session. The runtime watches that
-session and forwards scheduled turn results back to the channel.
+Schedules are stored in each conversation workspace as `scheduled.json`. The
+Host scans due tasks once a minute and spawns one headless DSH process in that
+workspace. The task prompt contains the command and the Node
+`.lark_schedule_cli.js` suggestions. This is a one-off process, not the chat
+Session and not a persistent independent session.
 
 ## Read guard
 

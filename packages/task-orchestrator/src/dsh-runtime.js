@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { messageText } from './contracts.js'
+import { SCHEDULE_CLI_SECTION } from './scheduled.js'
 
 function textOfMessage(message) {
   if (!message) return ''
@@ -47,6 +48,12 @@ function installImPrompt(agentCtx) {
     order: 1500,
     interpolate: false,
     text: FINAL_ANSWER_SECTION,
+  })
+  agentCtx.systemPrompt.section({
+    name: 'im-bot:schedule-cli',
+    order: 1600,
+    interpolate: false,
+    text: SCHEDULE_CLI_SECTION,
   })
 }
 

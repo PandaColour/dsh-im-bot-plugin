@@ -2,13 +2,14 @@ import { TaskOrchestrator } from './orchestrator.js'
 import { WorkspaceManager } from './workspace.js'
 
 export class TaskHub {
-  constructor({ runtime, store, workspaces, config = {}, logger, schedule = null }) {
+  constructor({ runtime, store, workspaces, config = {}, logger, schedule = null, scheduler = null }) {
     this.runtime = runtime
     this.store = store
     this.workspaces = workspaces
     this.config = config
     this.logger = logger
     this.schedule = schedule
+    this.scheduler = scheduler
     this.channels = new Map()
   }
 
@@ -27,6 +28,7 @@ export class TaskHub {
         config: this.config,
         logger: this.logger,
         schedule: this.schedule,
+        scheduler: this.scheduler,
       })
       this.channels.set(channel.id, orchestrator)
     }

@@ -7,6 +7,7 @@ import { DshAgentRuntime } from './src/dsh-runtime.js'
 import { TaskHub } from './src/hub.js'
 import { registerTaskTools } from './src/tools.js'
 import { installReadGuard } from './src/guard.js'
+import { ScheduleManager } from './src/scheduler.js'
 
 export const name = 'dsh-task-orchestrator'
 export const inject = ['agents', 'sessions']
@@ -24,11 +25,15 @@ export function apply(ctx, config = {}) {
     logger: console,
     schedule: ctx.get?.('schedule') || null,
   })
+  const scheduler = new ScheduleManager(hub, { intervalMs: Number(config.tasks?.schedulerIntervalMs || 60000), logger: console })
+  hub.scheduler = scheduler
+  scheduler.start()
   ctx.provide('tasks', hub)
   installReadGuard(ctx, hub)
   const disposeTools = registerTaskTools(ctx, hub)
   ctx.effect(() => async () => {
     disposeTools()
+    scheduler.stop()
     await hub.shutdown()
   })
 }

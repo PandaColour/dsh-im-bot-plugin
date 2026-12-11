@@ -1,0 +1,22 @@
+export const SCHEDULE_CLI_SECTION = `## 定时任务脚本
+会话目录内有 Node 脚本 .lark_schedule_cli.js：
+
+node .lark_schedule_cli.js add --type cycle --count 5 --interval 5 --command "..."
+node .lark_schedule_cli.js list
+node .lark_schedule_cli.js remove --id st_xxx
+
+创建前先 list 去重；不要在定时任务会话中再创建定时任务。`
+
+export function buildScheduledPrompt({ title, text, timing }) {
+  return [
+    '【独立定时任务】',
+    `任务名称：${String(title || 'IM scheduled task')}`,
+    `任务要求：${String(text || '')}`,
+    `触发规则：${JSON.stringify(timing || {})}`,
+    '',
+    '这是一个独立的 DSH 会话，不要假设存在聊天历史。',
+    '使用当前 Host 已挂载的文件、Bash、搜索、任务和定时工具完成任务。',
+    '需要管理定时任务时使用会话目录下的 Node 脚本 .lark_schedule_cli.js。',
+    '完成后按系统提示的 IM final_answer 格式输出最终结果。',
+  ].join('\n')
+}

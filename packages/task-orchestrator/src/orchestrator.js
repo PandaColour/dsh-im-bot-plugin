@@ -8,6 +8,7 @@ import {
   nowIso,
 } from './contracts.js'
 import { FINAL_ANSWER_CORRECTION, parseFinalAnswer } from './final-answer.js'
+import { buildScheduledPrompt } from './scheduled.js'
 
 const TIMEOUT = Symbol('timeout')
 
@@ -27,6 +28,7 @@ export class TaskOrchestrator {
     clock = () => Date.now(),
     logger = defaultLogger,
     schedule = null,
+    scheduler = null,
   }) {
     if (!channel) throw new Error('channel is required')
     if (!runtime) throw new Error('runtime is required')
@@ -48,6 +50,7 @@ export class TaskOrchestrator {
     this.clock = clock
     this.log = logger
     this.scheduleService = schedule
+    this.scheduler = scheduler
     this.scheduleDisposers = new Set()
     this.lanes = new Map()
     this.tasks = new Map()
@@ -80,53 +83,17 @@ export class TaskOrchestrator {
   }
 
   async schedule({ conversation, title, text, timing }) {
-    if (!this.scheduleService) throw new Error('schedule service is unavailable')
+    if (!this.scheduler) throw new Error('定时任务调度器不可用')
     const normalized = normalizeConversation(conversation)
-    const key = conversationKey(normalized)
     const workspace = await this.workspaces.ensure(normalized)
-    const binding = this.store.getConversation(key) || {}
-    const sessionId = await this.runtime.ensureSession({
-      workspace,
-      sessionId: binding.sessionId || '',
-    })
-    this.store.setConversation(key, {
-      ...binding, workspace, sessionId,
-      principal: normalized.principal, kind: normalized.kind,
-      channelId: normalized.channelId, conversationId: normalized.conversationId,
-    })
-    const dispose = this.runtime.watchSession(sessionId, result => {
-      if (!result?.ok || !result.text) return
-      const parsed = parseFinalAnswer(result.text)
-      if (!parsed.ok) return
-      this.channel.send(normalized, answerPayload(parsed.answer))
-        .catch(error => this.log('warn', 'scheduled delivery failed', errorText(error)))
-    })
-    const task = await this.scheduleService.create({
-      title: String(title || 'IM scheduled task').slice(0, 120),
-      prompt: String(text || ''),
+    return this.scheduler.add({
+      conversation: {
+        ...normalized, workspace, key: conversationKey(normalized),
+      },
+      title,
+      text,
       timing,
-      target: { kind: 'session', sessionId },
     })
-    const stored = {
-      id: String(task.id || `schedule_${randomUUID()}`),
-      runtimeType: 'schedule',
-      conversationKey: key,
-      conversation: normalized,
-      workspace,
-      alias: '',
-      messageId: '',
-      sessionId,
-      status: TASK_STATUS.BACKGROUND,
-      createdAt: nowIso(this.clock),
-      startedAt: nowIso(this.clock),
-      finishedAt: '',
-      error: '',
-      scheduleId: String(task.id || ''),
-    }
-    this.tasks.set(stored.id, stored)
-    this.store.setTask(stored.id, stored)
-    this.scheduleDisposers.add(dispose)
-    return stored
   }
 
   async cancel(taskId) {
@@ -219,7 +186,7 @@ export class TaskOrchestrator {
     const session = await started
     if (session.sessionId) {
       this.store.setConversation(key, {
-        ...binding, workspace, sessionId: session.sessionId,
+        ...binding, workspace, sessionId: session.sessionId, key,
         principal: conversation.principal, kind: conversation.kind,
         channelId: conversation.channelId, conversationId: conversation.conversationId,
       })
