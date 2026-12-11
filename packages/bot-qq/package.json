@@ -1,6 +1,6 @@
 {
   "name": "dsh-bot-qq",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "description": "QQ official bot channel for DeepSeek Harness IM bots",

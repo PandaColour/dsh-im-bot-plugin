@@ -13,10 +13,8 @@ export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
   const settingsFile = path.join(home, 'im-bot', 'bot-lark.json')
   const defaults = {
-    profile: config.profile || '',
     responseRoot: config.responseRoot || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web', 'lark'),
     larkCli: config.larkCli || 'lark-cli',
-    larkCliHome: config.larkCliHome || '',
     brand: config.brand || 'lark',
     appId: config.appId || '',
     owners: config.owners || [],
@@ -53,11 +51,8 @@ export function apply(ctx, config = {}) {
   channel.on('group_removed', event => console.log('[dsh-bot-lark] bot removed from group:', event.chat_id || ''))
 
   const admin = new AdminServer({
-    title: 'Lark bot setup',
     file: settingsFile,
     defaults,
-    host: '127.0.0.1',
-    port: 0,
     basePath: '/api/im-bot/lark',
     fields: [
       { key: 'responseRoot', label: 'Response root directory', type: 'text' },
@@ -106,7 +101,6 @@ export function apply(ctx, config = {}) {
     webCtx.effect(() => registerAdminRoutes(webCtx.webServer, admin))
   })
   ctx.effect(() => async () => {
-    await admin.stop()
     await channel.stop()
   })
 }

@@ -24,7 +24,6 @@ export function apply(ctx, config = {}) {
     workspaces,
     config: config.tasks || {},
     logger: console,
-    schedule: ctx.get?.('schedule') || null,
   })
   const scheduler = new ScheduleManager(hub, { intervalMs: Number(config.tasks?.schedulerIntervalMs || 60000), logger: console })
   hub.scheduler = scheduler

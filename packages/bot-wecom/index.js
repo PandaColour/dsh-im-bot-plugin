@@ -61,11 +61,8 @@ export function apply(ctx, config = {}) {
   if (channel) channel.start().catch(error => console.error('[dsh-bot-wecom] start failed:', error))
 
   const admin = new AdminServer({
-    title: 'WeCom bot setup',
     file: settingsFile,
     defaults,
-    host: '127.0.0.1',
-    port: 0,
     basePath: '/api/im-bot/wecom',
     fields: [
       { key: 'responseRoot', label: 'Response root directory', type: 'text' },
@@ -114,7 +111,6 @@ export function apply(ctx, config = {}) {
     webCtx.effect(() => registerAdminRoutes(webCtx.webServer, admin))
   })
   ctx.effect(() => async () => {
-    await admin.stop()
     if (channel) await channel.stop()
   })
 }

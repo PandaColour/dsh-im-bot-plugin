@@ -27,7 +27,6 @@ export class TaskOrchestrator {
     config = {},
     clock = () => Date.now(),
     logger = defaultLogger,
-    schedule = null,
     scheduler = null,
     branch = null,
   }) {
@@ -49,11 +48,9 @@ export class TaskOrchestrator {
     }
     this.clock = clock
     this.log = logger
-    this.scheduleService = schedule
     this.scheduler = scheduler
     this.branch = branch
     this.durationStats = new DurationStats({ store })
-    this.scheduleDisposers = new Set()
     this.lanes = new Map()
     this.tasks = new Map()
     this.timers = new Set()
@@ -92,9 +89,6 @@ export class TaskOrchestrator {
       return task
     }
     try {
-      if (task.scheduleId && this.scheduleService) {
-        await this.scheduleService.edit({ id: task.scheduleId, action: 'delete' })
-      }
       await this.runtime.cancel(task.sessionId)
     } catch (error) {
       this.log('warn', 'cancel runtime failed', errorText(error))
@@ -136,10 +130,6 @@ export class TaskOrchestrator {
       clearInterval(timer)
     }
     this.timers.clear()
-    for (const dispose of this.scheduleDisposers) {
-      try { dispose() } catch {}
-    }
-    this.scheduleDisposers.clear()
     if (this.runtime.shutdown) await this.runtime.shutdown()
   }
 

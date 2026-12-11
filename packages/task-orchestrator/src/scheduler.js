@@ -88,7 +88,7 @@ export class ScheduleManager {
   async tick() {
     const conversations = new Map()
     for (const value of Object.values(this.hub.store.data?.conversations || {})) {
-      if (!value?.workspace || value.scheduleId || String(value.key || '').includes(':schedule:')) continue
+      if (!value?.workspace) continue
       conversations.set(path.resolve(value.workspace), value)
     }
     for (const [workspace, conversation] of conversations) {

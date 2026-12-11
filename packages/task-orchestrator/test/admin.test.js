@@ -3,30 +3,42 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { AdminServer } from '../src/admin.js'
 
-test('admin form reads and saves settings', async () => {
+function request(method, url, body = '') {
+  const req = Readable.from(body ? [body] : [])
+  req.method = method
+  req.url = url
+  req.headers = { host: 'localhost' }
+  return req
+}
+
+function response() {
+  return {
+    status: 0, headers: {}, body: '',
+    setHeader(key, value) { this.headers[key] = value },
+    writeHead(status, headers = {}) { this.status = status; Object.assign(this.headers, headers) },
+    end(value = '') { this.body = String(value) },
+  }
+}
+
+test('settings handler reads and saves configuration without a local port', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
   const file = path.join(dir, 'settings.json')
   let saved = null
-  const server = new AdminServer({
-    title: 'Test bot', file, defaults: { profile: 'old' },
-    host: '127.0.0.1', port: 18082,
-    fields: [{ key: 'profile', label: 'Profile' }],
+  const admin = new AdminServer({
+    file, defaults: { appId: 'old' },
+    fields: [{ key: 'appId', label: 'App' }],
     onSave: async value => { saved = value },
   })
-  await server.start()
-  try {
-    const get = await fetch('http://127.0.0.1:18082/api/config')
-    assert.equal((await get.json()).config.profile, 'old')
-    const post = await fetch('http://127.0.0.1:18082/api/config', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ profile: 'new' }),
-    })
-    assert.equal((await post.json()).config.profile, 'new')
-    assert.equal(saved.profile, 'new')
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).profile, 'new')
-  } finally {
-    await server.stop()
-  }
+  const get = response()
+  await admin._handle(request('GET', '/api/config'), get)
+  assert.equal(JSON.parse(get.body).config.appId, 'old')
+
+  const post = response()
+  await admin._handle(request('POST', '/api/config', JSON.stringify({ appId: 'new' })), post)
+  assert.equal(JSON.parse(post.body).config.appId, 'new')
+  assert.equal(saved.appId, 'new')
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).appId, 'new')
 })

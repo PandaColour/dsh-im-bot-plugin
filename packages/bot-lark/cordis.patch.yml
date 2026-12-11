@@ -13,11 +13,9 @@
           required: true
           strategy: auto
           profile: headless
-          directPerConversation: 2
     - id: bot-lark
       name: dsh-bot-lark
       config:
-        profile: ""
         larkCli: lark-cli
         brand: lark
         owners: []

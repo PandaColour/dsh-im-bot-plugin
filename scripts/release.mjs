@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const packages = ['task-orchestrator', 'bot-lark', 'bot-wecom']
+const packages = ['task-orchestrator', 'bot-lark', 'bot-wecom', 'bot-qq']
 const dist = path.join(root, 'dist')
 await fs.rm(dist, { recursive: true, force: true })
 await fs.mkdir(dist, { recursive: true })
@@ -18,7 +18,8 @@ for (const name of packages) {
   const manifestPath = path.join(target, 'package.json')
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
   if (manifest.dependencies?.['dsh-task-orchestrator']) {
-    manifest.dependencies['dsh-task-orchestrator'] = '0.1.0'
+    const taskManifest = JSON.parse(await fs.readFile(path.join(dist, 'task-orchestrator', 'package.json'), 'utf8'))
+    manifest.dependencies['dsh-task-orchestrator'] = taskManifest.version
   }
   await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
   console.log(`prepared ${name}`)
