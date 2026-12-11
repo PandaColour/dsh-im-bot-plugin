@@ -54,7 +54,7 @@ test('agent fork switches the next-turn binding while A keeps running', async ()
 })
 
 test('branch fork limit returns activated=false without failing A', async () => {
-  const channel = { id: 'test', async send() {} }
+  const channel = { id: 'test', sent: [], async send(_c, payload) { this.sent.push(payload) } }
   const calls = []
   const runtime = {
     start(input) {
@@ -85,6 +85,7 @@ test('branch fork limit returns activated=false without failing A', async () => 
   const result = await orchestrator.forkForSession('session-A', { trigger: 'agent' })
   assert.equal(result.activated, false)
   assert.equal(result.reason, 'branch_limit')
+  assert.equal(channel.sent.filter(item => item.text?.includes('长时间任务')).length, 1)
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'ok' }) })
   await pending
 })
