@@ -9,6 +9,10 @@
         tasks:
           foregroundSeconds: 300
           progressSeconds: 1800
+        fork:
+          required: true
+          strategy: auto
+          profile: headless
           directPerConversation: 2
     - id: bot-lark
       name: dsh-bot-lark

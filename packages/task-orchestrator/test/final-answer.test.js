@@ -90,7 +90,7 @@ test('runtime error starts a new session once', async () => {
   await waitFor(() => runtime.calls.length === 1)
   runtime.calls[0].resolve({ ok: false, error: 'context window exceeded', code: 'CONTEXT_WINDOW_EXCEEDED' })
   await waitFor(() => runtime.calls.length === 2)
-  assert.equal(runtime.calls[1].input.direct, true)
+  assert.equal(runtime.calls[1].input.fresh, true)
   runtime.calls[1].resolve({ ok: true, text: '{"action":true,"reply_text":"new session"}' })
   const task = await pending
   assert.equal(task.status, 'done')
@@ -106,7 +106,7 @@ test('context error during correction also starts a new session', async () => {
   await waitFor(() => runtime.calls.length === 2)
   runtime.calls[1].resolve({ ok: false, error: 'context window exceeded', code: 'CONTEXT_WINDOW_EXCEEDED' })
   await waitFor(() => runtime.calls.length === 3)
-  assert.equal(runtime.calls[2].input.direct, true)
+  assert.equal(runtime.calls[2].input.fresh, true)
   runtime.calls[2].resolve({ ok: true, text: '{"action":true,"reply_text":"recovered"}' })
   const task = await pending
   assert.equal(task.status, 'done')

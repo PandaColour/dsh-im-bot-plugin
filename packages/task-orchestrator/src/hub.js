@@ -2,7 +2,7 @@ import { TaskOrchestrator } from './orchestrator.js'
 import { WorkspaceManager } from './workspace.js'
 
 export class TaskHub {
-  constructor({ runtime, store, workspaces, config = {}, logger, schedule = null, scheduler = null, direct = null }) {
+  constructor({ runtime, store, workspaces, config = {}, logger, schedule = null, scheduler = null, branch = null }) {
     this.runtime = runtime
     this.store = store
     this.workspaces = workspaces
@@ -10,7 +10,7 @@ export class TaskHub {
     this.logger = logger
     this.schedule = schedule
     this.scheduler = scheduler
-    this.direct = direct
+    this.branch = branch
     this.channels = new Map()
   }
 
@@ -30,7 +30,7 @@ export class TaskHub {
         logger: this.logger,
         schedule: this.schedule,
         scheduler: this.scheduler,
-        direct: this.direct,
+        branch: this.branch,
       })
       this.channels.set(channel.id, orchestrator)
     }
@@ -55,14 +55,18 @@ export class TaskHub {
     return orchestrator.schedule({ conversation, title, text, timing })
   }
 
-  async submitDirectForSession(sessionId, { text, alias = '' } = {}) {
+  async forkForSession(sessionId, options = {}) {
     const conversation = this.conversationForSession(sessionId)
-    if (!conversation) throw new Error('no IM conversation is bound to this session')
-    if (this.direct) return this.direct.submit({ conversation, text, alias })
+    if (!conversation) return { ok: false, activated: false, reason: 'no_conversation', message: 'no IM conversation is bound to this session' }
     const channel = this.channels.get(conversation.channelId)
-    if (!channel) throw new Error(`channel not found: ${conversation.channelId}`)
-    return channel.submitDirect({ conversation, text, alias })
+    if (!channel) return { ok: false, activated: false, reason: 'no_channel', message: 'channel not loaded' }
+    return channel.forkForSession(sessionId, options)
   }
+
+  branchTasks(conversationKey = '') {
+    return this.store.listTasks({ conversationKey }).filter(task => task.runtimeType === 'branch')
+  }
+
 
   async shutdown() {
     await Promise.all([...this.channels.values()].map(item => item.shutdown()))

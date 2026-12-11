@@ -38,7 +38,7 @@
 - system prompt 模板；
 - final_answer 格式约束；
 - 读取闸门；
-- direct / schedule 工具；
+- branch / schedule 工具；
 - workspace 和 base-env。
 
 禁止把 IM 专属能力注册到全局 Host，导致 DSH 原生 Web Agent 被污染。

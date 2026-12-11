@@ -16,7 +16,7 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-function makeOrchestrator({ foregroundSeconds = 60, directPerConversation = 2 } = {}) {
+function makeOrchestrator({ foregroundSeconds = 60, branch = null } = {}) {
   const channel = new FakeChannel()
   const calls = []
   const runtime = {
@@ -45,7 +45,8 @@ function makeOrchestrator({ foregroundSeconds = 60, directPerConversation = 2 } 
     runtime,
     store,
     workspaces,
-    config: { foregroundSeconds, progressSeconds: 3600, directPerConversation },
+    config: { foregroundSeconds, progressSeconds: 3600 },
+    branch,
   })
   return { orchestrator, channel, runtime, calls, store }
 }
@@ -80,14 +81,35 @@ test('default fast task sends result and marks done', async () => {
   assert.deepEqual(channel.sent.at(-1).payload, { text: 'answer', files: [], images: [], card: null })
 })
 
-test('default timeout becomes branch and final is delivered later', async () => {
+test('default timeout without branch waits in foreground and delivers later', async () => {
   const { orchestrator, channel, calls } = makeOrchestrator({ foregroundSeconds: 0.01 })
-  const task = await orchestrator.handleIncoming(message('slow', 'm2'))
-  assert.equal(task.runtimeType, 'branch')
-  assert.equal(task.status, 'background')
-  assert.match(channel.sent[0].payload.text, /运行时间长，智能体转后台继续/)
+  const pending = orchestrator.handleIncoming(message('slow', 'm2'))
+  await waitFor(() => calls.length === 1)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.match(channel.sent[0].payload.text, /长时间任务/)
   calls[0].resolve({ ok: true, text: answer('later') })
-  await new Promise(resolve => setImmediate(resolve))
+  const task = await pending
+  assert.equal(task.status, 'done')
+  assert.equal(channel.sent.at(-1).payload.text, 'later')
+})
+
+test('timeout forks a branch session and A still delivers its result', async () => {
+  const forked = []
+  const branch = {
+    available: true,
+    async fork(input) { forked.push(input); return 'child-session' },
+  }
+  const { orchestrator, channel, calls, store } = makeOrchestrator({ foregroundSeconds: 0.01, branch })
+  const pending = orchestrator.handleIncoming(message('slow', 'm3'))
+  await waitFor(() => calls.length === 1)
+  await waitFor(() => forked.length === 1)
+  const task = await pending
+  assert.equal(task.runtimeType, 'branch')
+  assert.equal(task.forkedSessionId, 'child-session')
+  assert.equal(store.getConversation('test:chat-1').sessionId, 'child-session')
+  assert.match(channel.sent[0].payload.text, /运行时间长/)
+  calls[0].resolve({ ok: true, text: answer('later') })
+  await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(orchestrator.status(task.id).status, 'done')
   assert.equal(channel.sent.at(-1).payload.text, 'later')
 })
@@ -100,22 +122,6 @@ test('duplicate incoming message is ignored', async () => {
   assert.equal(second, null)
   calls[0].resolve({ ok: true, text: answer('ok') })
   await first
-})
-
-test('direct tasks enforce per-conversation limit and can be canceled', async () => {
-  const { orchestrator, runtime } = makeOrchestrator({ directPerConversation: 1 })
-  const conversation = message('x').principal
-  const base = {
-    channelId: 'test', conversationId: 'chat-1', principal: conversation,
-  }
-  const first = await orchestrator.submitDirect({ conversation: base, text: 'one' })
-  await assert.rejects(
-    () => orchestrator.submitDirect({ conversation: base, text: 'two' }),
-    /后台任务/,
-  )
-  const canceled = await orchestrator.cancel(first.id)
-  assert.equal(canceled.status, 'canceled')
-  assert.equal(runtime.canceled.length, 1)
 })
 
 test('conversation key is namespaced', () => {

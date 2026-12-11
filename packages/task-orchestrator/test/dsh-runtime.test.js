@@ -26,7 +26,7 @@ test('creates a session with workspace cwd and resolves on turn end', async () =
   const ctx = fakeCtx()
   const runtime = new DshAgentRuntime(ctx)
   const started = await runtime.start({
-    workspace: '/tmp/workspace', text: 'hello', direct: false,
+    workspace: '/tmp/workspace', text: 'hello', fresh: false,
   })
   assert.equal(ctx.agents.created.meta.cwd, '/tmp/workspace')
   assert.equal(ctx.handle.agent.last.role, 'user')
@@ -40,11 +40,11 @@ test('creates a session with workspace cwd and resolves on turn end', async () =
   assert.deepEqual(await started.result, { ok: true, text: 'answer' })
 })
 
-test('direct task always creates a fresh session', async () => {
+test('fresh task always creates a new session', async () => {
   const ctx = fakeCtx()
   const runtime = new DshAgentRuntime(ctx)
   const started = await runtime.start({
-    workspace: '/tmp/workspace', text: 'hello', direct: true, sessionId: 'existing',
+    workspace: '/tmp/workspace', text: 'hello', fresh: true, sessionId: 'existing',
   })
   assert.notEqual(started.sessionId, 'existing')
 })

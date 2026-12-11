@@ -28,7 +28,7 @@ Each `dsh-bot-*` package owns one transport:
 - expose a settings/status page;
 - expose a setup/doctor CLI.
 
-It does not own task state, 5-minute switching, or direct jobs.
+It does not own task state, 5-minute switching, or branch fork jobs.
 
 ## Task orchestrator
 
@@ -36,7 +36,7 @@ It does not own task state, 5-minute switching, or direct jobs.
 
 - conversation → session binding;
 - workspace allocation;
-- default, branch, direct task state;
+- default, branch task state;
 - foreground timeout;
 - progress messages;
 - cancellation;
@@ -45,7 +45,7 @@ It does not own task state, 5-minute switching, or direct jobs.
 It works with an abstract runtime:
 
 ```js
-runtime.start({ conversation, workspace, sessionId, text, direct })
+runtime.start({ conversation, workspace, sessionId, text, fresh })
 runtime.cancel(sessionId)
 ```
 
@@ -108,14 +108,22 @@ workspace. The task prompt contains the command and the Node
 `.lark_schedule_cli.js` suggestions. This is a one-off process, not the chat
 Session and not a persistent independent session.
 
-## Independent direct runner
+## Native or CLI branch fork
 
-Direct tasks are written to `$DSH_HOME/im-bot/direct/*.json` and executed by a
-detached Node `direct_runner.js`. The runner heartbeats every 30 seconds; the
-Host adopts live runners after restart, fails dead/stale runners, and sends
-the final answer. Duration stats include branch and direct samples; a branch
-milestone (first 10, then every 50) spawns a fresh headless DSH session for
-category classification.
+At startup the orchestrator detects the runtime:
+
+- Host-like: `ctx.agents` + `ctx.sessions` expose native fork. Prompt/tools are
+  mounted per conversation and no extra bundle is required.
+- CLI-like: it checks `fork.profile` for `dsh-cmd-starter >= 0.4.0` and the
+  `--fork` flag. Missing capability fails startup when `fork.required` is true;
+  with `required: false`, branch tools are disabled and chat continues.
+- Bot profiles are classified by capability, not by profile name. The bot
+  profile and fork profile must share `DSH_HOME`.
+
+A fork copies the last completed turn prefix. A continues the current task;
+B becomes the next-turn active session. Up to five active branches are allowed
+per conversation. Branch jobs feed duration stats; a fresh headless session
+performs LLM classification at the 10/50 branch milestones.
 
 ## Read guard
 

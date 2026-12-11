@@ -48,7 +48,7 @@ export class DurationStats {
   samples(task) {
     const key = task?.conversationKey || ''
     const all = this.store.listTasks({ conversationKey: key })
-      .filter(item => ['branch', 'direct'].includes(item.runtimeType))
+      .filter(item => item.runtimeType === 'branch')
       .filter(item => DONE.has(item.status))
       .map(item => {
         const start = parseTime(item.startedAt)
@@ -67,7 +67,7 @@ export class DurationStats {
   }
 
   record(task) {
-    if (!task?.workspace || !['branch', 'direct'].includes(task.runtimeType)) return
+    if (!task?.workspace || task.runtimeType !== 'branch') return
     const samples = this.samples(task).slice(0, this.window)
     const state = this._readState(task.workspace)
     this._writeDoc(task, samples, state.conclusion || '')
@@ -89,7 +89,6 @@ export class DurationStats {
   _writeDoc(task, samples, conclusion = '') {
     const durs = samples.map(item => item.dur)
     const branch = samples.filter(item => item.source === 'branch').length
-    const direct = samples.length - branch
     const groups = new Map()
     for (const item of samples) {
       const name = item.category || '其他'
@@ -104,7 +103,7 @@ export class DurationStats {
     const lines = [
       `# 任务耗时参考｜${conversationName(task.conversation)}`,
       '',
-      `> 更新：${new Date().toISOString()}｜样本：${samples.length} 次（branch ${branch} + direct ${direct}）｜口径：任务开始→完成（branch 含前 5 分钟前台）｜预计超过 5 分钟直接 direct。`,
+      `> 更新：${new Date().toISOString()}｜样本：${samples.length} 次（branch ${branch}）｜口径：任务开始→完成（branch 含前 5 分钟前台）｜预计超过 5 分钟调用 branch_fork。`,
       '',
       '## 结论',
     ]
@@ -113,9 +112,9 @@ export class DurationStats {
     } else {
       lines.push(`- 中位：${minutes(p50)}｜p90：${minutes(p90)}｜最长：${minutes(Math.max(...durs))}`)
       if (conclusion) lines.push(`- ${conclusion}`)
-      else if (p50 > 300) lines.push('- 本会话典型任务已超过 5 分钟：同量级任务开跑前直接 direct。')
-      else if (p90 > 300) lines.push(`- 多数任务 5 分钟内完成；接近或超过 p90（${minutes(p90)}）的任务建议 direct。`)
-      else lines.push('- 长任务基本都在 5 分钟内：正常跑即可；预计超过 5 分钟直接 direct。')
+      else if (p50 > 300) lines.push('- 本会话典型任务已超过 5 分钟：同量级任务开跑前调用 branch_fork。')
+      else if (p90 > 300) lines.push(`- 多数任务 5 分钟内完成；接近或超过 p90（${minutes(p90)}）的任务建议 branch_fork。`)
+      else lines.push('- 长任务基本都在 5 分钟内：正常跑即可；预计超过 5 分钟调用 branch_fork。')
       if (samples.length < 10) lines.push('- 样本少于 10 次，仅作参考，不要机械套用。')
     }
     lines.push('', '## 分类耗时', '| 类型 | 样本 | p50 | p90 |', '|---|---:|---:|---:|')
@@ -152,7 +151,7 @@ export class DurationStats {
         '{"categories":{"<job_id>":"<类型>"},"conclusion":"<200 字以内结论>"}',
         '',
         '分类可用：分析报告、数据采集、工程执行、整理迁移、媒体处理、其他。',
-        `规则：来源 branch 是前台跑满 5 分钟转后台；来源 direct 是预判超时后投递；两者时长口径一致。`,
+        `规则：来源 branch 是前台跑满 5 分钟转后台，或 agent 主动 fork 后继续执行。`,
         '',
         records,
       ].join('\n')
@@ -197,11 +196,3 @@ function parseJson(text) {
   }
   return null
 }
-
-export const DIRECT_SECTION = `## 后台长任务
-- 开跑前先看工作目录下的 \`任务耗时参考.md\`（若存在，滚动最近 50 次 branch + direct）。
-- 预计任务超过 5 分钟，或明显超过文件里的 p90：用 \`direct_submit\` 投后台。
-- 5 分钟是统一阈值：预计 5 分钟内正常跑；前台跑满 5 分钟会自动转 branch。
-
-- direct 是后台长任务，不是快速执行；投递后回复用户任务已开始。
-- 用户要求停止时使用 \`direct_cancel\`。`

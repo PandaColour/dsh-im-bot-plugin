@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { messageText } from './contracts.js'
 import { SCHEDULE_CLI_SECTION } from './scheduled.js'
-import { DIRECT_SECTION } from './duration-stats.js'
+import { BRANCH_SECTION } from './branch-prompt.js'
 
 function textOfMessage(message) {
   if (!message) return ''
@@ -36,7 +37,7 @@ function readResponseTemplate(context) {
   }
 }
 
-function installImPrompt(agentCtx, { direct = false } = {}) {
+function installImPrompt(agentCtx) {
   if (!agentCtx?.systemPrompt?.section) return
   agentCtx.systemPrompt.section({
     name: 'im-bot:response-template',
@@ -56,14 +57,38 @@ function installImPrompt(agentCtx, { direct = false } = {}) {
     interpolate: false,
     text: SCHEDULE_CLI_SECTION,
   })
-  if (!direct) {
-    agentCtx.systemPrompt.section({
-      name: 'im-bot:direct-guidance',
-      order: 1700,
-      interpolate: false,
-      text: DIRECT_SECTION,
-    })
+  agentCtx.systemPrompt.section({
+    name: 'im-bot:branch-guidance',
+    order: 1700,
+    interpolate: false,
+    text: BRANCH_SECTION,
+  })
+}
+
+function lastCompletedBoundary(events) {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    if (events[index]?.type === 'turn/end') return events[index].seq
   }
+  return undefined
+}
+
+async function loadBuildForkSeed() {
+  try {
+    const module = await import('@deepseek-ai/dsh-session/fork')
+    if (typeof module.buildForkSeed === 'function') return module.buildForkSeed
+  } catch {}
+  try {
+    const entry = fs.realpathSync(process.argv[1])
+    const marker = '/node_modules/@deepseek-ai/'
+    const cut = entry.lastIndexOf(marker)
+    if (cut >= 0) {
+      const root = entry.slice(0, cut)
+      const file = path.join(root, 'node_modules', '@deepseek-ai', 'dsh-session', 'lib', 'types', 'fork.js')
+      const module = await import(pathToFileURL(file).href)
+      if (typeof module.buildForkSeed === 'function') return module.buildForkSeed
+    }
+  } catch {}
+  throw new Error('buildForkSeed is unavailable')
 }
 
 function userMessage(text) {
@@ -97,25 +122,49 @@ export class DshAgentRuntime {
     }))
   }
 
-  async ensureSession({ workspace, sessionId = '', direct = false } = {}) {
-    const id = !direct && sessionId ? sessionId : randomUUID()
+  async ensureSession({ workspace, sessionId = '', fresh = false } = {}) {
+    const id = !fresh && sessionId ? sessionId : randomUUID()
     let handle = this.handles.get(id)
     if (!handle) {
-      if (!direct && sessionId) {
+      if (!fresh && sessionId) {
         handle = await this.ctx.agents.resume({
           resumeSessionId: id,
-          setup: agentCtx => installImPrompt(agentCtx, { direct }),
+          setup: agentCtx => installImPrompt(agentCtx),
         })
       } else {
         handle = await this.ctx.agents.create({
           sessionId: id,
           meta: { cwd: workspace },
-          setup: agentCtx => installImPrompt(agentCtx, { direct }),
+          setup: agentCtx => installImPrompt(agentCtx),
         })
       }
       this.handles.set(id, handle)
     }
     return id
+  }
+
+  getSession(sessionId) {
+    return this.handles.get(String(sessionId || ''))?.agent?.session || null
+  }
+
+  async forkSession({ sourceSessionId, workspace }) {
+    const source = this.getSession(sourceSessionId)
+    if (!source) throw new Error('source session is not live')
+    const events = source.snapshotEvents()
+    const boundary = lastCompletedBoundary(events)
+    if (boundary === undefined) throw new Error('source session has no completed turn to fork')
+    const buildForkSeed = await loadBuildForkSeed()
+    const seed = buildForkSeed(events, boundary)
+    const childId = randomUUID()
+    const handle = await this.ctx.agents.create({
+      sessionId: childId,
+      seed,
+      inheritedEventCount: boundary + 1,
+      meta: { cwd: workspace || source.header?.cwd, isSeeded: true },
+      setup: agentCtx => installImPrompt(agentCtx),
+    })
+    this.handles.set(childId, handle)
+    return childId
   }
 
   watchSession(sessionId, callback) {
@@ -132,14 +181,14 @@ export class DshAgentRuntime {
     }
   }
 
-  async start({ workspace, sessionId = '', text, direct = false }) {
-    const id = await this.ensureSession({ workspace, sessionId, direct })
+  async start({ workspace, sessionId = '', text, fresh = false }) {
+    const id = await this.ensureSession({ workspace, sessionId, fresh })
     const handle = this.handles.get(id)
     const agent = handle.agent
     let resolve
     let reject
     const result = new Promise((res, rej) => { resolve = res; reject = rej })
-    this.active.set(id, { resolve, reject, texts: [], direct })
+    this.active.set(id, { resolve, reject, texts: [], fresh })
     try {
       agent.followup(userMessage(text))
     } catch (error) {

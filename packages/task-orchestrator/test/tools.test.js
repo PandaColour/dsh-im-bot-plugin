@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerTaskTools } from '../src/tools.js'
 
-test('registers direct agent tools and submits for the current session', async () => {
+test('registers branch agent tools and forks for the current session', async () => {
   const registered = new Map()
   const ctx = {
     get(name) {
@@ -13,13 +13,15 @@ test('registers direct agent tools and submits for the current session', async (
   const hub = {
     conversationForSession: () => ({ channelId: 'lark', key: 'lark:1' }),
     channels: new Map(),
-    submitDirectForSession: async (_id, input) => ({ id: 'task_1', status: 'running', runtimeType: 'direct', ...input }),
+    branchTasks: () => [],
+    forkForSession: async (_id, input) => ({ ok: true, activated: true, jobId: 'task_1', forkedSessionId: 'child', ...input }),
   }
   const dispose = registerTaskTools(ctx, hub)
-  assert.deepEqual([...registered.keys()], ['direct_submit', 'direct_status', 'direct_cancel'])
-  const value = await registered.get('direct_submit').execute(
-    { text: 'work', alias: 'a' }, { agent: { id: 'session-1' } },
+  assert.deepEqual([...registered.keys()], ['branch_fork', 'branch_status', 'branch_cancel'])
+  const value = await registered.get('branch_fork').execute(
+    { alias: 'a' }, { agent: { id: 'session-1' } },
   )
-  assert.equal(value.id, 'task_1')
+  assert.equal(value.activated, true)
+  assert.equal(value.forkedSessionId, 'child')
   dispose()
 })

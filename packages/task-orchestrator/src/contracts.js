@@ -1,7 +1,6 @@
 export const TASK_TYPES = Object.freeze({
   DEFAULT: 'default',
   BRANCH: 'branch',
-  DIRECT: 'direct',
 })
 
 export const TASK_STATUS = Object.freeze({

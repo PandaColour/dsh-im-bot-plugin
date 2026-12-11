@@ -132,15 +132,22 @@ Verify:
 ## 5. Commands and schedules
 
 - `/status` lists tasks.
-- `/stop <job-id>` cancels a direct or branch task.
+- `/stop <job-id>` cancels a branch task.
 - `/schedule <seconds> <instruction>` writes a workspace `scheduled.json`; the Host launches a headless DSH process when due.
 
 QQ uses the official WebSocket gateway: install `packages/bot-qq` and ensure one task-orchestrator is active in the profile; set App ID / App Secret and owner openids in **Settings → QQ 机器人**. No public callback URL is needed.
 
-The orchestrator exposes `direct_submit`, `direct_status`, and
-`direct_cancel` to agents when the DSH tools service is loaded.
+The orchestrator exposes `branch_fork`, `branch_status`, and `branch_cancel` to agents when the DSH tools service is loaded.
 
-## 6. Notes
+## 6. Branch fork capability
+
+- Host-like profiles (`ctx.agents` + `ctx.sessions`) use native fork; no extra plugin.
+- CLI-like profiles need `dsh-cmd-starter >= 0.4.0` and the `--fork` flag in `fork.profile`.
+- `fork.required: true` (default) refuses startup when neither capability exists.
+- `fork.required: false` disables branch and keeps chat running.
+- The bot profile and fork profile must share `DSH_HOME`.
+
+## 7. Notes
 
 - Settings are served from the DSH Web port; do not expose the Web UI to Lark users.
 - Keep App Secret in lark-cli/DSH credentials, not in source control.

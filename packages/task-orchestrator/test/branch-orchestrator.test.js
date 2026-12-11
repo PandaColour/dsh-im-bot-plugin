@@ -1,0 +1,90 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { TaskOrchestrator } from '../src/orchestrator.js'
+import { MemoryStore } from '../src/store.js'
+import { WorkspaceManager } from '../src/workspace.js'
+
+function deferred() {
+  let resolve, reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+async function waitFor(predicate) {
+  for (let i = 0; i < 200; i += 1) {
+    if (predicate()) return
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  throw new Error('timeout')
+}
+
+test('agent fork switches the next-turn binding while A keeps running', async () => {
+  const channel = { id: 'test', sent: [], async send(_c, payload) { this.sent.push(payload) } }
+  const calls = []
+  const runtime = {
+    start(input) {
+      const d = deferred()
+      calls.push({ input, ...d })
+      return Promise.resolve({ sessionId: input.sessionId || 'session-A', result: d.promise, cancel() {} })
+    },
+    getSession() { return {} },
+    async cancel() {},
+  }
+  const branch = { available: true, async fork() { return 'session-B' } }
+  const store = new MemoryStore()
+  const orchestrator = new TaskOrchestrator({
+    channel, runtime, store, branch,
+    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-test', mode: 'per_conversation' }),
+    config: { foregroundSeconds: 60, progressSeconds: 3600 },
+  })
+  const pending = orchestrator.handleIncoming({
+    channelId: 'test', conversationId: 'chat', messageId: 'm1', text: 'slow',
+    senderId: 'u', principal: { id: 'u', isOwner: false },
+  })
+  await waitFor(() => calls.length === 1)
+  const result = await orchestrator.forkForSession('session-A', { alias: 'long', trigger: 'agent' })
+  assert.equal(result.activated, true)
+  assert.equal(result.forkedSessionId, 'session-B')
+  assert.equal(store.getConversation('test:chat').sessionId, 'session-B')
+  assert.equal(store.listTasks({ conversationKey: 'test:chat' })[0].runtimeType, 'branch')
+  calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
+  const task = await pending
+  assert.equal(task.status, 'done')
+  assert.equal(channel.sent.at(-1).text, 'done')
+})
+
+test('branch fork limit returns activated=false without failing A', async () => {
+  const channel = { id: 'test', async send() {} }
+  const calls = []
+  const runtime = {
+    start(input) {
+      const d = deferred(); calls.push({ input, ...d })
+      return Promise.resolve({ sessionId: 'session-A', result: d.promise, cancel() {} })
+    },
+    getSession() { return {} },
+    async cancel() {},
+  }
+  const store = new MemoryStore()
+  for (let i = 0; i < 5; i += 1) {
+    store.setTask(`b${i}`, {
+      id: `b${i}`, conversationKey: 'test:chat', runtimeType: 'branch', status: 'background',
+      sessionId: `s${i}`, conversation: {}, workspace: '/tmp',
+    })
+  }
+  const branch = { available: true, async fork() { throw new Error('should not fork') } }
+  const orchestrator = new TaskOrchestrator({
+    channel, runtime, store, branch,
+    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-limit-test', mode: 'per_conversation' }),
+    config: { foregroundSeconds: 60, progressSeconds: 3600 },
+  })
+  const pending = orchestrator.handleIncoming({
+    channelId: 'test', conversationId: 'chat', messageId: 'm2', text: 'x',
+    senderId: 'u', principal: { id: 'u', isOwner: false },
+  })
+  await waitFor(() => calls.length === 1)
+  const result = await orchestrator.forkForSession('session-A', { trigger: 'agent' })
+  assert.equal(result.activated, false)
+  assert.equal(result.reason, 'branch_limit')
+  calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'ok' }) })
+  await pending
+})

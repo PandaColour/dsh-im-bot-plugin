@@ -29,7 +29,7 @@ export class TaskOrchestrator {
     logger = defaultLogger,
     schedule = null,
     scheduler = null,
-    direct = null,
+    branch = null,
   }) {
     if (!channel) throw new Error('channel is required')
     if (!runtime) throw new Error('runtime is required')
@@ -42,7 +42,6 @@ export class TaskOrchestrator {
     this.config = {
       foregroundSeconds: 300,
       progressSeconds: 1800,
-      directPerConversation: 2,
       formatCorrectionAttempts: 2,
       sessionRetries: 1,
       branchNotice: '运行时间长，智能体转后台继续...',
@@ -52,7 +51,7 @@ export class TaskOrchestrator {
     this.log = logger
     this.scheduleService = schedule
     this.scheduler = scheduler
-    this.direct = direct
+    this.branch = branch
     this.durationStats = new DurationStats({ store })
     this.scheduleDisposers = new Set()
     this.lanes = new Map()
@@ -70,20 +69,6 @@ export class TaskOrchestrator {
     if (!text) return null
     if (await this._command(conversation, text)) return null
     return this._serial(key, () => this._runDefault(conversation, text, message.messageId))
-  }
-
-  async submitDirect({ conversation, text, alias = '', source = 'agent' }) {
-    if (this.stopped) throw new Error('orchestrator is stopped')
-    if (this.direct) return this.direct.submit({ conversation, text, alias })
-    const normalized = normalizeConversation(conversation)
-    const key = conversationKey(normalized)
-    const active = this.store.listTasks({ conversationKey: key })
-      .filter(task => task.runtimeType === TASK_TYPES.DIRECT)
-      .filter(task => [TASK_STATUS.QUEUED, TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(task.status))
-    if (active.length >= Number(this.config.directPerConversation)) {
-      throw new Error(`当前会话已有 ${active.length} 个后台任务`)
-    }
-    return this._serial(key, () => this._runDirect(normalized, text, alias, source))
   }
 
   async schedule({ conversation, title, text, timing }) {
@@ -186,7 +171,7 @@ export class TaskOrchestrator {
       workspace,
       sessionId: binding.sessionId || '',
       text,
-      direct: false,
+      fresh: false,
     })
     const session = await started
     if (session.sessionId) {
@@ -217,54 +202,102 @@ export class TaskOrchestrator {
     }
 
     if (outcome === TIMEOUT) {
-      const value = this._save(task, {
-        status: TASK_STATUS.BACKGROUND,
-        runtimeType: TASK_TYPES.BRANCH,
-      })
+      const forked = await this._forkTask(task, { trigger: 'timeout' })
+      if (forked.activated) {
+        await this.channel.send(conversation, {
+          text: `${this.config.branchNotice}（Job ID: ${task.id}）`,
+        }).catch(error => this.log('warn', 'branch notice failed', errorText(error)))
+        session.result.then(result => this._completeTask(task, session, result, text)).catch(error => {
+          this._finish(task, { ok: false, error: errorText(error) })
+        })
+        return task
+      }
       await this.channel.send(conversation, {
-        text: `${this.config.branchNotice}（Job ID: ${task.id}）`,
-      }).catch(error => this.log('warn', 'branch notice failed', errorText(error)))
-      this._startProgress(task)
-      session.result.then(result => this._completeTask(task, session, result, text)).catch(error => {
-        this._finish(task, { ok: false, error: errorText(error) })
-      })
-      return value
+        text: forked.message || '长时间任务，响应将延迟...',
+      }).catch(error => this.log('warn', 'delay notice failed', errorText(error)))
+      const result = await session.result
+      return this._completeTask(task, session, result, text)
     }
 
     return this._completeTask(task, session, outcome, text)
   }
 
-  async _runDirect(conversation, text, alias, source) {
-    const key = conversationKey(conversation)
-    const workspace = await this.workspaces.ensure(conversation)
-    const task = this._createTask({
-      runtimeType: TASK_TYPES.DIRECT,
-      conversationKey: key,
-      conversation,
-      workspace,
-      alias,
-      messageId: '',
-      command: text,
+  activeBranchCount(conversationKey) {
+    return this.store.listTasks({ conversationKey })
+      .filter(item => item.runtimeType === TASK_TYPES.BRANCH)
+      .filter(item => [TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(item.status))
+      .length
+  }
+
+  taskForSession(sessionId) {
+    const id = String(sessionId || '')
+    if (!id) return null
+    for (const task of this.tasks.values()) {
+      if (task.sessionId === id && [TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(task.status)) return task
+    }
+    return null
+  }
+
+  async forkForSession(sessionId, { alias = '', trigger = 'agent' } = {}) {
+    const task = this.taskForSession(sessionId)
+    if (!task) return { ok: false, activated: false, reason: 'no_task', message: '没有可 fork 的当前任务' }
+    return this._forkTask(task, { alias, trigger })
+  }
+
+  async _forkTask(task, { alias = '', trigger = 'agent' } = {}) {
+    if (task.forkedSessionId) {
+      return { ok: true, activated: true, already: true, jobId: task.id, forkedSessionId: task.forkedSessionId, trigger: task.forkTrigger }
+    }
+    if (task.runtimeType !== TASK_TYPES.DEFAULT) {
+      return { ok: false, activated: false, reason: 'not_default', jobId: task.id, message: '当前任务已经不在前台' }
+    }
+    if (task.status !== TASK_STATUS.RUNNING) {
+      return { ok: true, activated: false, reason: 'already_done', jobId: task.id, message: '任务已经完成' }
+    }
+    if (!this.branch?.available) {
+      return { ok: false, activated: false, reason: 'unavailable', jobId: task.id, message: '长时间任务，响应将延迟...' }
+    }
+    if (this.activeBranchCount(task.conversationKey) >= 5) {
+      return { ok: true, activated: false, reason: 'branch_limit', jobId: task.id, message: '长时间任务，响应将延迟...' }
+    }
+    let child = ''
+    try {
+      child = await this.branch.fork({
+        sourceSessionId: task.sessionId,
+        sourceSession: this.runtime.getSession?.(task.sessionId),
+        cwd: task.workspace,
+      })
+    } catch (error) {
+      return { ok: false, activated: false, reason: 'fork_failed', jobId: task.id, message: `fork 失败：${errorText(error)}` }
+    }
+    if (!child) return { ok: false, activated: false, reason: 'fork_failed', jobId: task.id, message: 'fork 没有返回子 session' }
+    const binding = this.store.getConversation(task.conversationKey) || {}
+    this.store.setConversation(task.conversationKey, {
+      ...binding,
+      sessionId: child,
+      forkedFrom: task.sessionId,
+      forkJobId: task.id,
+      forkTrigger: trigger,
     })
-    const started = await this.runtime.start({
-      conversation,
-      workspace,
-      sessionId: '',
-      text,
-      direct: true,
+    const current = this.tasks.get(task.id) || task
+    if (current.status === TASK_STATUS.DONE || current.status === TASK_STATUS.FAILED || current.status === TASK_STATUS.CANCELED) {
+      return { ok: true, activated: false, reason: 'already_done', jobId: task.id, forkedSessionId: child, message: '任务已经完成' }
+    }
+    this._save(task, {
+      runtimeType: TASK_TYPES.BRANCH,
+      status: TASK_STATUS.BACKGROUND,
+      forkedSessionId: child,
+      forkTrigger: trigger,
+      alias: alias || task.alias,
     })
-    task.sessionId = started.sessionId || ''
-    this._save(task, { status: TASK_STATUS.RUNNING, startedAt: nowIso(this.clock) })
-    await this.channel.send(conversation, {
-      text: alias
-        ? `长任务已开始：${alias}（Job ID: ${task.id}）`
-        : `长任务已开始（Job ID: ${task.id}）`,
-    }).catch(error => this.log('warn', 'direct ack failed', errorText(error)))
+    const timeout = task._timeoutTimer
+    if (timeout) {
+      clearTimeout(timeout)
+      this.timers.delete(timeout)
+      task._timeoutTimer = null
+    }
     this._startProgress(task)
-    started.result.then(result => this._completeTask(task, started, result, text)).catch(error => {
-      this._finish(task, { ok: false, error: errorText(error) })
-    })
-    return task
+    return { ok: true, activated: true, jobId: task.id, forkedSessionId: child, trigger }
   }
 
   async _completeTask(task, session, initial, originalText) {
@@ -274,6 +307,7 @@ export class TaskOrchestrator {
     const maxCorrections = Math.max(0, Number(this.config.formatCorrectionAttempts ?? 2))
     for (let correction = 0; correction <= maxCorrections; correction += 1) {
       if (!current?.ok) {
+        if (task.forkedSessionId) return this._finish(task, { ok: false, error: current?.error || 'task failed' })
         if (!sessionRetried && Number(this.config.sessionRetries ?? 1) > 0) {
           sessionRetried = true
           try {
@@ -297,6 +331,7 @@ export class TaskOrchestrator {
         currentSession = await currentSession.followup(FINAL_ANSWER_CORRECTION)
         current = await currentSession.result
       } catch (error) {
+        if (task.forkedSessionId) return this._finish(task, { ok: false, error: errorText(error) })
         if (!sessionRetried && Number(this.config.sessionRetries ?? 1) > 0) {
           sessionRetried = true
           try {
@@ -319,7 +354,7 @@ export class TaskOrchestrator {
       workspace: task.workspace,
       sessionId: '',
       text,
-      direct: true,
+      fresh: true,
     })
     task.sessionId = next.sessionId || ''
     this._save(task, { sessionId: task.sessionId })

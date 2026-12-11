@@ -8,7 +8,7 @@ import { TaskHub } from './src/hub.js'
 import { registerTaskTools } from './src/tools.js'
 import { installReadGuard } from './src/guard.js'
 import { ScheduleManager } from './src/scheduler.js'
-import { DirectManager } from './src/direct.js'
+import { createBranchManager } from './src/branch.js'
 
 export const name = 'dsh-task-orchestrator'
 export const inject = ['agents', 'sessions']
@@ -29,16 +29,15 @@ export function apply(ctx, config = {}) {
   const scheduler = new ScheduleManager(hub, { intervalMs: Number(config.tasks?.schedulerIntervalMs || 60000), logger: console })
   hub.scheduler = scheduler
   scheduler.start()
-  const direct = new DirectManager(hub, { intervalMs: 5000, logger: console })
-  hub.direct = direct
-  direct.start()
+  const branch = createBranchManager(ctx, config.fork || {}, { runtime })
+  hub.branch = branch
+  console.log(`[branch] fork strategy: ${branch.kind}${branch.detail ? ` (${branch.detail})` : ''}`)
   ctx.provide('tasks', hub)
   installReadGuard(ctx, hub)
   const disposeTools = registerTaskTools(ctx, hub)
   ctx.effect(() => async () => {
     disposeTools()
     scheduler.stop()
-    direct.stop()
     await hub.shutdown()
   })
 }

@@ -23,7 +23,7 @@ English | [中文](README.zh.md)
 - **身份**：owner、other、group、DSH 原生 Web 是不同身份；
 - **权限**：owner 受控地拥有全局能力，other/group 只能访问自己的会话；
 - **目录**：每个身份对应自己的 responseRoot 和会话 workspace；
-- **能力**：prompt、guard、direct、schedule 等能力挂载到具体会话/Agent，不污染全局。
+- **能力**：prompt、guard、branch、schedule 等能力挂载到具体会话/Agent，不污染全局。
 
 因此：
 
@@ -208,11 +208,11 @@ DeepSeek Harness
 
 - channel 无关；
 - workspace 分配；
-- default / branch / direct 状态机；
+- default / branch 故障转移状态机；
 - 5 分钟转后台；
 - 30 分钟进度；
 - 取消、状态、任务持久化；
-- agent direct 工具；
+- agent branch 工具；
 - 会话级 scheduled.json；
 - 到点拉起独立 dsh headless；
 - Node 版 .lark_schedule_cli.js。
@@ -338,11 +338,24 @@ other 私聊和群聊的 Agent 会注册 `tools/pre-execute` 闸门：
 - 默认不同会话不共享文件；
 - 真正的进程/文件权限仍由 DSH profile、sandbox 和 permission policy 决定。
 
-## 后台 direct 与耗时参考
+## 长任务 branch 与耗时参考
 
-主 Agent 判断任务预计超过 **5 分钟** 时，使用 `direct_submit` 投递后台任务；5 分钟与前台转 branch 的阈值一致。
+主 Agent 判断本轮预计超过 **5 分钟** 时，调用：
 
-每次 branch / direct 完成都会刷新会话目录下的：
+```text
+branch_fork
+```
+
+fork 只复制当前已完成历史，创建 B 作为下一轮 active session；A 继续执行当前任务，不等待 B。
+
+```text
+A 继续执行当前任务
+B 承接下一轮用户消息
+5 分钟到自动 fork
+每个会话最多 5 个 active branch
+```
+
+每次 branch 完成会刷新会话目录下的：
 
 ```text
 任务耗时参考.md
@@ -350,15 +363,21 @@ other 私聊和群聊的 Agent 会注册 `tools/pre-execute` 闸门：
 
 包含：
 
-- branch + direct 合并样本；
-- 最近 50 次；
+- branch 样本，最近 50 次；
 - 中位数、p90、最长耗时；
 - 按任务类型（分析报告、数据采集、工程执行等）的 p50/p90；
-- 下一次任务是否建议 direct。
+- 下一次任务是否建议 branch fork。
 
-首次满 10 条 branch、之后每满 50 条 branch，会启动一个新的 DSH headless session 做 LLM 归类；direct 完成只刷新统计，不触发归类。
+首次满 10 条 branch、之后每满 50 条 branch，会启动一个新的 DSH headless session 做 LLM 归类。
 
-direct 现在由独立的 `direct_runner.js` 进程执行，带 30 秒心跳；Host 重启不会杀掉 runner，启动时会接管未完成任务并回收失联 runner。
+## Branch fork 能力
+
+```text
+Host-like profile → 原生 ctx.sessions / ctx.agents fork
+CLI-like profile  → dsh-cmd-starter >= 0.4.0 + --fork
+```
+
+`fork.required=true` 时，启动阶段检测失败会拒绝启动；设为 `false` 则禁用 branch，聊天和 schedule 继续。bot profile 与 fork profile 必须共享同一个 `DSH_HOME`。
 
 ## 常用命令
 

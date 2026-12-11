@@ -8,4 +8,7 @@
         tasks:
           foregroundSeconds: 300
           progressSeconds: 1800
-          directPerConversation: 2
+        fork:
+          required: true
+          strategy: auto
+          profile: headless

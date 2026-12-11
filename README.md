@@ -10,7 +10,7 @@ DeepSeek Harness IM bot plugins.
 
 - Identity: owner, other, group, and native DSH Web are distinct.
 - Permissions and directories follow that identity.
-- Prompt sections, the read guard, direct/schedule tools, and workspace policy
+- Prompt sections, the read guard, branch/schedule tools, and workspace policy
   are mounted on a specific Agent or conversation.
 - IM-only behavior must not leak into native DSH Web Agents.
 
@@ -45,7 +45,7 @@ Implemented:
 - QQ official bot WebSocket channel;
 - per-conversation workspace directories;
 - default → branch with foreground timeout;
-- branch/direct progress and cancellation;
+- branch progress and cancellation;
 - JSON task state;
 - DSH Agent runtime adapter;
 - setup/doctor CLIs;
@@ -55,7 +55,7 @@ Implemented:
 Also implemented:
 
 - local settings forms with atomic JSON save and channel restart;
-- agent-facing `direct_submit`, `direct_status`, `direct_cancel` tools;
+- agent-facing `branch_fork`, `branch_status`, `branch_cancel` tools;
 - optional DSH `ctx.schedule` integration via `/schedule <seconds> <text>`;
 - Lark text/file/image/card outbound;
 - WeCom text/file/image outbound and encrypted callback verification;
