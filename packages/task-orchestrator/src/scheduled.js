@@ -9,9 +9,10 @@ node .lark_schedule_cli.js remove --id st_xxx
 
 export function buildScheduledPrompt({ title, text, timing }) {
   return [
-    '【独立定时任务】',
+    '【定时任务触发】',
     `任务名称：${String(title || 'IM scheduled task')}`,
     `任务要求：${String(text || '')}`,
+    ...(arguments[0]?.tool ? [`建议工具：${String(arguments[0].tool)}`] : []),
     `触发规则：${JSON.stringify(timing || {})}`,
     '',
     '这是一个独立的 DSH 会话，不要假设存在聊天历史。',

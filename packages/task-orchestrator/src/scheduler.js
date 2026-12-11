@@ -130,7 +130,7 @@ export class ScheduleManager {
       if (!channel) return
       const result = await this.run({
         cwd: workspace,
-        prompt: buildScheduledPrompt({ title: task.title, text: task.command, timing: { type: task.type } }),
+        prompt: buildScheduledPrompt({ title: task.title, text: task.command, tool: task.tool, timing: { type: task.type } }),
         permissionMode: conversation.principal?.isOwner ? 'danger-full-access' : 'workspace-write',
       })
       if (!result.ok) {
