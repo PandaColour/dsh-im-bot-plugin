@@ -1,6 +1,6 @@
 # dsh-im-bot-plugin
 
-把 Lark / 企业微信接入 **DeepSeek Harness** 的 IM 机器人插件。
+把 Lark / 飞书、企业微信、QQ 接入 **DeepSeek Harness** 的 IM 机器人插件。
 
 English | [中文](README.zh.md)
 
@@ -10,7 +10,7 @@ English | [中文](README.zh.md)
 
 > **DSH 的 IM Channel + Task Orchestrator。**
 
-- Channel 负责消息怎么进出 Lark / 企业微信；
+- Channel 负责消息怎么进出 Lark / 飞书、企业微信、QQ；
 - Orchestrator 负责会话、任务、后台化和监控；
 - 智能由 DSH Agent 提供。
 
@@ -48,7 +48,7 @@ owner 是运维配置的最高权限用户。
 - 在配置中显式指定 `owner open_id`；
 - 响应目录在 bot 的 responseRoot 下；
 - 仍然拥有全局控制、配置和运维能力；
-- 负责安装、配置、管理页面和全局运维；
+- 负责安装、配置、DSH Web 设置和全局运维；
 - 不会被其他普通用户“抢走”。
 
 配置示例：
@@ -137,7 +137,7 @@ group:
 
 当前提供：
 
-- DSH Web 的 **设置 → Lark 机器人 / 企业微信机器人**；
+- DSH Web 的 **设置 → Lark 机器人 / 企业微信机器人 / QQ 机器人**；
 - `/status`：当前会话的任务列表；
 - `/stop <job-id>`：终止当前会话的后台任务；
 - task JSON 状态文件：可由运维读取；
@@ -147,10 +147,10 @@ group:
 
 ```text
 http://127.0.0.1:3080/
-  → 设置 → Lark 机器人 / 企业微信机器人
+  → 设置 → Lark 机器人 / 企业微信机器人 / QQ 机器人
 ```
 
-不再单独监听 3081 / 3082。设置页只需要 App ID / App Secret / 品牌 / Owner 姓名；lark-cli 的凭据 profile 和 HOME 由插件内部管理。
+设置页只需要平台凭据和 Owner 标识；lark-cli 的凭据 profile 和 HOME 由插件内部管理。
 
 owner 控制全局的方式是：
 
@@ -208,16 +208,18 @@ DeepSeek Harness
 
 - channel 无关；
 - workspace 分配；
-- default / branch 故障转移状态机；
-- 5 分钟转后台；
-- 30 分钟进度；
+- default / branch fork 状态机；
+- 5 分钟自动 fork，A 继续当前任务；
+- 30 分钟 branch 进度；
 - 取消、状态、任务持久化；
-- agent branch 工具；
+- agent branch_fork / branch_status / branch_cancel 工具；
+- Host-like 原生 fork，CLI-like 使用 dsh-cmd-starter；
+- 每会话最多 5 个 active branch；
 - 会话级 scheduled.json；
 - 到点拉起独立 dsh headless；
 - Node 版 .lark_schedule_cli.js。
 
-安装 Lark / 企业微信 bot 插件会自动带入 orchestrator。QQ bundle 假设 profile 中已经有一个 orchestrator；独立 QQ profile 需要单独安装 `dsh-task-orchestrator`。
+安装 Lark / 企业微信 bot 插件会带入 orchestrator。QQ bundle 假设 profile 中已有一个 orchestrator；独立 QQ profile 需要单独安装 `dsh-task-orchestrator`。
 
 ## 安装
 
@@ -225,7 +227,7 @@ DeepSeek Harness
 
 - Node.js >= 24.9
 - 可常驻的 DSH Host
-- Lark / 企业微信应用
+- Lark / 飞书、企业微信或 QQ 机器人应用
 - lark-cli（Lark）
 - 可写的 workspace 和 state 目录
 
@@ -246,23 +248,18 @@ App ID / App Secret 必须和品牌一致；切换品牌需要重新用 lark-cli
 dsh plugin --profile bot-lark add file:/path/to/packages/bot-lark
 ```
 
-一个 profile 只安装一个 `dsh-bot-*`，不同机器人使用不同 profile / `DSH_HOME`。
+一个 profile 只有一个 `dsh-task-orchestrator`，可安装多个 `dsh-bot-*`。需要完全隔离状态的 bot 应用使用独立 profile / `DSH_HOME`。
 
 ### 4. 配置
 
 ```yaml
-lark:
-  profile: bot-lark
-  owners:
-    - ou_owner
-  group:
+- id: bot-lark
+  name: dsh-bot-lark
+  config:
+    owners: [ou_owner]
+    group:
       privateGroups: []
-
-workspace:
-  mode: per_conversation
-  root: /srv/dsh-im/workspaces
-  ownerPaths:
-    ou_owner: /srv/project
+    responseRoot: /srv/dsh-im/web/lark
 ```
 
 ### 5. 启动
@@ -332,7 +329,7 @@ other 私聊和群聊的 Agent 会注册 `tools/pre-execute` 闸门：
 
 ## 上下文与隔离
 
-- 所有模式都在 bot 的 responseRoot 下工作，owner 通过配置和管理页控制全局；
+- 所有模式都在 bot 的 responseRoot 下工作，owner 通过配置和 DSH Web 设置页控制全局；
 - other 私聊按用户建 workspace；
 - 群聊按群建 workspace；
 - 默认不同会话不共享文件；
@@ -433,11 +430,11 @@ npm run release:prepare
 
 ## 当前边界
 
-- 需要真实 Lark / 企业微信凭据做端到端验证；
+- 需要真实 Lark / 飞书、企业微信、QQ 凭据做端到端验证；
 - 群解散、机器人移除后的 workspace 清理仍需补齐；
 - 跨会话统一任务大盘尚未实现；
 - 设置页通过 DSH Web 同端口 API，不提供独立管理端口；
-- 一个 bot 一个 profile，多 bot 使用独立 `DSH_HOME`。
+- 一个 profile 只有一个 orchestrator，可安装多个 channel；需要完全隔离时使用独立 profile / `DSH_HOME`。
 
 ## 相关文档
 

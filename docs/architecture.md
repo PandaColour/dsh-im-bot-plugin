@@ -4,7 +4,7 @@
 
 
 ```text
-Lark / WeCom
+Lark / WeCom / QQ
      │
      ▼
 dsh-bot-<channel>          channel adapter + DSH Web settings surface
@@ -25,7 +25,7 @@ Each `dsh-bot-*` package owns one transport:
 - normalize messages;
 - send text/files/cards;
 - map platform conversation ids;
-- expose a settings/status page;
+- expose a DSH Web settings surface;
 - expose a setup/doctor CLI.
 
 It does not own task state, 5-minute switching, or branch fork jobs.
@@ -36,8 +36,9 @@ It does not own task state, 5-minute switching, or branch fork jobs.
 
 - conversation → session binding;
 - workspace allocation;
-- default, branch task state;
-- foreground timeout;
+- default and branch task state;
+- foreground timeout and fork;
+- branch binding to the next-turn session;
 - progress messages;
 - cancellation;
 - task listing.
@@ -80,6 +81,8 @@ workspaceRoot/
     oc_group/
   wecom/
     user_or_chat/
+  qq/
+    user_or_group/
 ```
 
 `mode` can be `shared`, `per_principal`, or `per_conversation`.
@@ -142,21 +145,24 @@ whole JSON, fenced JSON, and embedded JSON. Invalid output triggers a
 same-session correction follow-up (bounded); runtime errors create one fresh
 session retry.
 
-## Delivery state machine
+## Branch state machine
 
 ```text
-default
-  ├── result before timeout → send by handler
-  └── timeout
-        → notify "运行时间长，智能体转后台继续..."
-        → branch
-        → final result by orchestrator
+default A
+  ├── result before timeout → send by A
+  ├── branch_fork / 5-minute timeout
+  │     → create B from A's last completed turn
+  │     → conversation binding points at B
+  │     → A continues and sends its result
+  └── fork unavailable/limit → A stays foreground and sends a delay notice
 ```
 
-`branch` is a delivery state on the same DSH session, not a new process.
+`branch` is A's task state; B is the next-turn active session. They are
+different DSH sessions and B does not execute A's current task.
 
-## One bot per profile
+## One orchestrator per profile
 
-Each profile should install one `dsh-bot-*` package. A second bot in the same
-profile would duplicate the orchestrator row. Use separate profiles and
-`DSH_HOME` directories for multiple bots.
+A profile has one `dsh-task-orchestrator`. It may host multiple
+`dsh-bot-*` channel packages. Use a separate profile/`DSH_HOME` when complete
+state isolation is required. A standalone QQ profile installs the
+orchestrator separately.

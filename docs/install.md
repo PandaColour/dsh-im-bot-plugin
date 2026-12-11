@@ -9,7 +9,7 @@ This is the administrator workflow, not end-user instructions.
 - Node.js >= 24.9
 - A persistent DSH home
 - A process manager (systemd, Docker, pm2, launchd)
-- Outbound access to the model provider and Lark/WeCom
+- Outbound access to the model provider and the selected IM platform
 
 ### DSH
 
@@ -71,7 +71,9 @@ dsh plugin --profile bot-lark add file:/path/to/packages/bot-lark
 The bot package declares `dsh-task-orchestrator` as a dependency and its bundle
 patch activates both Loader rows.
 
-Install only one bot package per profile.
+A profile has one orchestrator and may host multiple channel packages. The QQ
+bundle expects the orchestrator to be present already; install
+`dsh-task-orchestrator` separately for a standalone QQ profile.
 
 ## 3. Configure
 
@@ -88,14 +90,14 @@ credential profile and home are implementation details managed by the plugin.
 - id: bot-lark
   name: dsh-bot-lark
   config:
-    profile: bot-lark
     owners: [ou_xxx]
+    responseRoot: /srv/dsh/im-bot/web/lark
     group:
-          privateGroups: []
+      privateGroups: []
 ```
 
-Settings are served through the DSH Web server under `/api/im-bot/lark` and
-`/api/im-bot/wecom`; no extra management port is opened.
+Settings are served through the DSH Web server under `/api/im-bot/lark`,
+`/api/im-bot/wecom`, and `/api/im-bot/qq`; no extra management port is opened.
 
 Each bot row has a `responseRoot`. All conversation workspaces,
 `system_prompt.md`, and `base-env/` live below it. `base-env/` is copied into
@@ -152,4 +154,4 @@ The orchestrator exposes `branch_fork`, `branch_status`, and `branch_cancel` to 
 - Settings are served from the DSH Web port; do not expose the Web UI to Lark users.
 - Keep App Secret in lark-cli/DSH credentials, not in source control.
 - Back up `orchestrator.json` and the workspace root.
-- Use one profile/DSH_HOME per bot application.
+- One profile has one orchestrator and may host multiple channels. Use a separate profile/DSH_HOME when complete state isolation is required.

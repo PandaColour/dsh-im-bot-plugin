@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-DeepSeek Harness IM bot plugins.
+DeepSeek Harness IM bot plugins for Lark/Feishu, WeCom, and QQ.
 
 ## First design principle
 
@@ -12,7 +12,7 @@ DeepSeek Harness IM bot plugins.
 - Permissions and directories follow that identity.
 - Prompt sections, the read guard, branch/schedule tools, and workspace policy
   are mounted on a specific Agent or conversation.
-- IM-only behavior must not leak into native DSH Web Agents.
+- IM-only behavior does not leak into native DSH Web Agents.
 
 ## Packages
 
@@ -23,50 +23,46 @@ DeepSeek Harness IM bot plugins.
 | `dsh-bot-qq` | QQ official bot WebSocket channel, DSH Web settings |
 | `dsh-task-orchestrator` | Channel-neutral session/task state machine |
 
-Installing a Lark/WeCom bot package installs and activates `dsh-task-orchestrator`. The QQ bundle assumes one orchestrator is already active in the profile; standalone QQ profiles must install `dsh-task-orchestrator` separately.
+A Lark or WeCom bot package activates `dsh-task-orchestrator`. The QQ bundle
+expects one orchestrator to be active in the profile; a standalone QQ profile
+must install `dsh-task-orchestrator` separately. One profile has one
+orchestrator, but may host multiple channel packages.
+
+## Current capabilities
+
+Channels:
+
+- Lark/Feishu event consumer and sender, including recall/update/group events;
+- WeCom callback server with signature and AES verification, text/file/image send;
+- QQ official WebSocket gateway with access-token refresh and passive replies.
+
+Orchestrator:
+
+- per-conversation workspace and session binding;
+- owner / other / group identity handling;
+- read guard for other/group Agents;
+- final_answer parsing, same-session correction, and fresh-session retry;
+- 5-minute branch fork with A continuing the current task and B taking the next turn;
+- native Host fork or CLI `dsh-cmd-starter >= 0.4.0` fork;
+- up to five active branches per conversation;
+- branch status/cancel tools and 30-minute progress;
+- per-workspace `scheduled.json`, one-minute scan, and one-off headless DSH execution;
+- Node `.lark_schedule_cli.js` schedule tool;
+- branch-only duration statistics and LLM classification at 10/50 branch milestones.
+
+Settings are served by the DSH Web server at `/api/im-bot/lark`,
+`/api/im-bot/wecom`, and `/api/im-bot/qq`. There is no separate management
+port.
+
+QQ currently sends text; rich-media upload is not implemented.
 
 ## Quick start
 
 ```bash
 npm test
-dsh plugin --profile bot-lark add file:/absolute/path/to/packages/bot-lark
+npm run release:prepare
+dsh plugin --profile web add file:/absolute/path/to/packages/bot-lark
 ```
 
 See [docs/install.md](docs/install.md) for prerequisites and initialization.
 See [docs/architecture.md](docs/architecture.md) for boundaries.
-
-## Current scope
-
-Implemented:
-
-- channel adapter contract;
-- Lark event consumer and sender;
-- WeCom callback server and outbound sender;
-- QQ official bot WebSocket channel;
-- per-conversation workspace directories;
-- default → branch with foreground timeout;
-- branch progress and cancellation;
-- JSON task state;
-- DSH Agent runtime adapter;
-- setup/doctor CLIs;
-- native DSH Web Settings sections for Lark/WeCom, served from the same Web port;
-- Lark international (`lark`) and Feishu China (`feishu`) brand setting.
-
-Also implemented:
-
-- local settings forms with atomic JSON save and channel restart;
-- agent-facing `branch_fork`, `branch_status`, `branch_cancel` tools;
-- optional DSH `ctx.schedule` integration via `/schedule <seconds> <text>`;
-- Lark text/file/image/card outbound;
-- WeCom text/file/image outbound and encrypted callback verification;
-- Lark recall/update/group event emission;
-- release preparation that rewrites local dependencies to versions.
-
-Environment-specific verification still needed:
-
-- live Lark credentials and a running `lark-cli`;
-- live WeCom application credentials and callback registration;
-- a production DSH profile/version matrix.
-
-A disposable DSH profile boot was used to verify that the bundle rows load
-together; it intentionally had no live Lark or WeCom credentials.
