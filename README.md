@@ -23,7 +23,7 @@ DeepSeek Harness IM bot plugins.
 | `dsh-bot-qq` | QQ official bot WebSocket channel, DSH Web settings |
 | `dsh-task-orchestrator` | Channel-neutral session/task state machine |
 
-Installing a bot package installs and activates `dsh-task-orchestrator`.
+Installing a Lark/WeCom bot package installs and activates `dsh-task-orchestrator`. The QQ bundle assumes one orchestrator is already active in the profile; standalone QQ profiles must install `dsh-task-orchestrator` separately.
 
 ## Quick start
 

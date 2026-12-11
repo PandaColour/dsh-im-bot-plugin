@@ -217,7 +217,7 @@ DeepSeek Harness
 - 到点拉起独立 dsh headless；
 - Node 版 .lark_schedule_cli.js。
 
-安装 bot 插件会自动带入 orchestrator。
+安装 Lark / 企业微信 bot 插件会自动带入 orchestrator。QQ bundle 假设 profile 中已经有一个 orchestrator；独立 QQ profile 需要单独安装 `dsh-task-orchestrator`。
 
 ## 安装
 
