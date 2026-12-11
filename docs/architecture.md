@@ -104,6 +104,13 @@ When `@deepseek-ai/dsh-schedule` is present, `/schedule` creates a Host task
 targeting the conversation's existing Session. The runtime watches that
 session and forwards scheduled turn results back to the channel.
 
+## Final answer handling
+
+The runtime injects the final-answer format only into IM-owned Agents. It parses
+whole JSON, fenced JSON, and embedded JSON. Invalid output triggers a
+same-session correction follow-up (bounded); runtime errors create one fresh
+session retry.
+
 ## Delivery state machine
 
 ```text

@@ -50,6 +50,8 @@ function makeOrchestrator({ foregroundSeconds = 60, directPerConversation = 2 } 
   return { orchestrator, channel, runtime, calls, store }
 }
 
+const answer = text => JSON.stringify({ action: true, reply_text: text })
+
 const message = (text = 'hello', id = 'm1') => ({
   channelId: 'test',
   conversationId: 'chat-1',
@@ -72,10 +74,10 @@ test('default fast task sends result and marks done', async () => {
   const { orchestrator, channel, calls } = makeOrchestrator()
   const taskPromise = orchestrator.handleIncoming(message())
   await waitFor(() => calls.length === 1)
-  calls[0].resolve({ ok: true, text: 'answer' })
+  calls[0].resolve({ ok: true, text: answer('answer') })
   const task = await taskPromise
   assert.equal(task.status, 'done')
-  assert.deepEqual(channel.sent.at(-1).payload, { text: 'answer' })
+  assert.deepEqual(channel.sent.at(-1).payload, { text: 'answer', files: [], images: [], card: null })
 })
 
 test('default timeout becomes branch and final is delivered later', async () => {
@@ -84,7 +86,7 @@ test('default timeout becomes branch and final is delivered later', async () => 
   assert.equal(task.runtimeType, 'branch')
   assert.equal(task.status, 'background')
   assert.match(channel.sent[0].payload.text, /运行时间长，智能体转后台继续/)
-  calls[0].resolve({ ok: true, text: 'later' })
+  calls[0].resolve({ ok: true, text: answer('later') })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(orchestrator.status(task.id).status, 'done')
   assert.equal(channel.sent.at(-1).payload.text, 'later')
@@ -96,7 +98,7 @@ test('duplicate incoming message is ignored', async () => {
   await waitFor(() => calls.length === 1)
   const second = await orchestrator.handleIncoming(message('hi', 'same'))
   assert.equal(second, null)
-  calls[0].resolve({ ok: true, text: 'ok' })
+  calls[0].resolve({ ok: true, text: answer('ok') })
   await first
 })
 

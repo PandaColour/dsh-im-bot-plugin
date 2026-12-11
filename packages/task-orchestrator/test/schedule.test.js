@@ -38,7 +38,7 @@ test('schedule creates a DSH schedule and watches its session', async () => {
   assert.equal(task.scheduleId, 'sched-1')
   assert.equal(created[0].target.sessionId, 'session-s')
   assert.equal(watchers[0].id, 'session-s')
-  watchers[0].fn({ ok: true, text: 'scheduled result' })
+  watchers[0].fn({ ok: true, text: JSON.stringify({ action: true, reply_text: 'scheduled result' }) })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(channel.sent.at(-1).text, 'scheduled result')
 })

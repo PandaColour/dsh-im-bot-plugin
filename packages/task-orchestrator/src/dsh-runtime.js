@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { messageText } from './contracts.js'
+import { installImPrompt } from './prompt.js'
 
 function textOfMessage(message) {
   if (!message) return ''
@@ -46,11 +47,15 @@ export class DshAgentRuntime {
     let handle = this.handles.get(id)
     if (!handle) {
       if (!direct && sessionId) {
-        handle = await this.ctx.agents.resume({ resumeSessionId: id })
+        handle = await this.ctx.agents.resume({
+          resumeSessionId: id,
+          setup: agentCtx => installImPrompt(agentCtx),
+        })
       } else {
         handle = await this.ctx.agents.create({
           sessionId: id,
           meta: { cwd: workspace },
+          setup: agentCtx => installImPrompt(agentCtx),
         })
       }
       this.handles.set(id, handle)
@@ -89,8 +94,20 @@ export class DshAgentRuntime {
     return {
       sessionId: id,
       result,
+      followup: text => this._followup(id, text),
       cancel: () => agent.cancel({ kind: 'user' }),
     }
+  }
+
+  async _followup(sessionId, text) {
+    const handle = this.handles.get(sessionId)
+    if (!handle) throw new Error(`agent session is not live: ${sessionId}`)
+    let resolve
+    let reject
+    const result = new Promise((res, rej) => { resolve = res; reject = rej })
+    this.active.set(sessionId, { resolve, reject, texts: [] })
+    handle.agent.followup(userMessage(text))
+    return { sessionId, result, followup: next => this._followup(sessionId, next), cancel: () => handle.agent.cancel({ kind: 'user' }) }
   }
 
   async cancel(sessionId) {
@@ -134,6 +151,18 @@ export class DshAgentRuntime {
     if (event?.type !== 'turn/end') return
     if (active) {
       this.active.delete(id)
+      const reason = event.data?.reason
+      if (reason?.kind === 'error') {
+        active.resolve({
+          ok: false, text: '', error: reason.error?.message || 'model request failed',
+          code: reason.error?.code || 'UNKNOWN',
+        })
+        return
+      }
+      if (reason?.kind === 'max-tokens') {
+        active.resolve({ ok: false, text: '', error: 'output token limit reached', code: 'MAX_TOKENS' })
+        return
+      }
       const text = active.texts.join('\n').trim()
       if (text) active.resolve({ ok: true, text })
       else active.resolve({ ok: false, text: '', error: 'empty assistant response' })

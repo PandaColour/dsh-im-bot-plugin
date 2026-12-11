@@ -8,7 +8,7 @@ import { TaskHub } from './src/hub.js'
 import { registerTaskTools } from './src/tools.js'
 
 export const name = 'dsh-task-orchestrator'
-export const inject = ['agents', 'sessions', 'systemPrompt']
+export const inject = ['agents', 'sessions']
 
 export function apply(ctx, config = {}) {
   const stateFile = config.stateFile || path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'im-bot', 'orchestrator.json')
@@ -24,15 +24,8 @@ export function apply(ctx, config = {}) {
     schedule: ctx.get?.('schedule') || null,
   })
   ctx.provide('tasks', hub)
-  const disposePrompt = ctx.systemPrompt.section({
-    name: 'im-bot:response-template',
-    order: 1200,
-    interpolate: false,
-    text: context => readResponseTemplate(context),
-  })
   const disposeTools = registerTaskTools(ctx, hub)
   ctx.effect(() => async () => {
-    disposePrompt()
     disposeTools()
     await hub.shutdown()
   })

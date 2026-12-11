@@ -7,6 +7,7 @@ import {
   messageText,
   nowIso,
 } from './contracts.js'
+import { FINAL_ANSWER_CORRECTION, parseFinalAnswer } from './final-answer.js'
 
 const TIMEOUT = Symbol('timeout')
 
@@ -39,6 +40,8 @@ export class TaskOrchestrator {
       foregroundSeconds: 300,
       progressSeconds: 1800,
       directPerConversation: 2,
+      formatCorrectionAttempts: 2,
+      sessionRetries: 1,
       branchNotice: '运行时间长，智能体转后台继续...',
       ...config,
     }
@@ -89,7 +92,9 @@ export class TaskOrchestrator {
     this.store.setConversation(key, { ...binding, workspace, sessionId })
     const dispose = this.runtime.watchSession(sessionId, result => {
       if (!result?.ok || !result.text) return
-      this.channel.send(normalized, { text: result.text })
+      const parsed = parseFinalAnswer(result.text)
+      if (!parsed.ok) return
+      this.channel.send(normalized, answerPayload(parsed.answer))
         .catch(error => this.log('warn', 'scheduled delivery failed', errorText(error)))
     })
     const task = await this.scheduleService.create({
@@ -240,13 +245,13 @@ export class TaskOrchestrator {
         text: `${this.config.branchNotice}（Job ID: ${task.id}）`,
       }).catch(error => this.log('warn', 'branch notice failed', errorText(error)))
       this._startProgress(task)
-      session.result.then(result => this._finish(task, result)).catch(error => {
+      session.result.then(result => this._completeTask(task, session, result, text)).catch(error => {
         this._finish(task, { ok: false, error: errorText(error) })
       })
       return value
     }
 
-    return this._finish(task, outcome)
+    return this._completeTask(task, session, outcome, text)
   }
 
   async _runDirect(conversation, text, alias, source) {
@@ -275,10 +280,63 @@ export class TaskOrchestrator {
         : `长任务已开始（Job ID: ${task.id}）`,
     }).catch(error => this.log('warn', 'direct ack failed', errorText(error)))
     this._startProgress(task)
-    started.result.then(result => this._finish(task, result)).catch(error => {
+    started.result.then(result => this._completeTask(task, started, result, text)).catch(error => {
       this._finish(task, { ok: false, error: errorText(error) })
     })
     return task
+  }
+
+  async _completeTask(task, session, initial, originalText) {
+    let currentSession = session
+    let current = initial
+    let sessionRetried = false
+    const maxCorrections = Math.max(0, Number(this.config.formatCorrectionAttempts ?? 2))
+    for (let correction = 0; correction <= maxCorrections; correction += 1) {
+      if (!current?.ok) {
+        if (!sessionRetried && Number(this.config.sessionRetries ?? 1) > 0) {
+          sessionRetried = true
+          try {
+            currentSession = await this._restartSession(task, originalText)
+            current = await currentSession.result
+            continue
+          } catch (error) {
+            return this._finish(task, { ok: false, error: errorText(error) })
+          }
+        }
+        return this._finish(task, { ok: false, error: current?.error || 'task failed' })
+      }
+      const parsed = parseFinalAnswer(current.text)
+      if (parsed.ok) {
+        return this._finish(task, { ok: true, answer: parsed.answer })
+      }
+      if (correction >= maxCorrections) {
+        return this._finish(task, { ok: false, error: '模型回复格式错误：无法解析 final_answer' })
+      }
+      try {
+        currentSession = await currentSession.followup(FINAL_ANSWER_CORRECTION)
+        current = await currentSession.result
+      } catch (error) {
+        return this._finish(task, { ok: false, error: errorText(error) })
+      }
+    }
+    return this._finish(task, { ok: false, error: '模型回复格式错误' })
+  }
+
+  async _restartSession(task, text) {
+    const next = await this.runtime.start({
+      conversation: task.conversation,
+      workspace: task.workspace,
+      sessionId: '',
+      text,
+      direct: true,
+    })
+    task.sessionId = next.sessionId || ''
+    this._save(task, { sessionId: task.sessionId })
+    if (task.conversationKey) {
+      const binding = this.store.getConversation(task.conversationKey) || {}
+      this.store.setConversation(task.conversationKey, { ...binding, sessionId: task.sessionId })
+    }
+    return next
   }
 
   async _finish(task, result) {
@@ -300,6 +358,13 @@ export class TaskOrchestrator {
       finishedAt: nowIso(this.clock),
       error: '',
     })
+    if (result.answer) {
+      if (!result.answer.action) return done
+      await this.channel.send(task.conversation, answerPayload(result.answer)).catch(error => {
+        this.log('warn', 'final delivery failed', errorText(error))
+      })
+      return done
+    }
     const text = String(result.text || '').trim()
     if (text) {
       await this.channel.send(task.conversation, { text }).catch(error => {
@@ -430,5 +495,14 @@ function normalizeConversation(message) {
       isOwner: Boolean(message.principal?.isOwner),
     },
     metadata: message.metadata || {},
+  }
+}
+
+function answerPayload(answer) {
+  return {
+    text: String(answer.reply_text || ''),
+    files: answer.files || [],
+    images: answer.images || [],
+    card: answer.card || null,
   }
 }

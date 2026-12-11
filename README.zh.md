@@ -309,6 +309,23 @@ direct_status
 direct_cancel
 ```
 
+## final_answer 处理
+
+Agent 的最终回复必须是：
+
+```json
+{"action": true, "reply_text": "...", "files": [], "images": [], "continue": false}
+```
+
+处理顺序：
+
+1. 直接按整段 JSON 解析；
+2. 尝试 Markdown code fence；
+3. 尝试提取前后多余文字中的 JSON；
+4. 仍失败时，在同一个 Session 发送格式纠正指令；
+5. 格式纠正最多 2 次；
+6. DSH 返回 context 超长或其他运行错误时，创建新 Session 重试一次。
+
 ## 开发
 
 ```bash
