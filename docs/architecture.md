@@ -1,5 +1,8 @@
 # Architecture
 
+> **Identity determines permissions and directories; capabilities are mounted per conversation.**
+
+
 ```text
 Lark / WeCom
      │

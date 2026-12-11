@@ -4,12 +4,22 @@ English | [中文](README.zh.md)
 
 DeepSeek Harness IM bot plugins.
 
+## First design principle
+
+> **Identity determines permissions and directories; capabilities are mounted per conversation.**
+
+- Identity: owner, other, group, and native DSH Web are distinct.
+- Permissions and directories follow that identity.
+- Prompt sections, the read guard, direct/schedule tools, and workspace policy
+  are mounted on a specific Agent or conversation.
+- IM-only behavior must not leak into native DSH Web Agents.
+
 ## Packages
 
 | Package | Role |
 |---|---|
-| `dsh-bot-lark` | Lark/Feishu channel, local admin form, setup CLI |
-| `dsh-bot-wecom` | WeCom channel, local admin form, setup CLI |
+| `dsh-bot-lark` | Lark/Feishu channel, DSH Web settings, setup CLI |
+| `dsh-bot-wecom` | WeCom channel, DSH Web settings, setup CLI |
 | `dsh-task-orchestrator` | Channel-neutral session/task state machine |
 
 Installing a bot package installs and activates `dsh-task-orchestrator`.

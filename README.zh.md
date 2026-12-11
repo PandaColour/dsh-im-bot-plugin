@@ -14,6 +14,27 @@ English | [中文](README.zh.md)
 - Orchestrator 负责会话、任务、后台化和监控；
 - 智能由 DSH Agent 提供。
 
+## 第一设计原则
+
+> **身份决定权限和目录，能力按会话挂载。**
+
+这是整个产品的最高设计原则：
+
+- **身份**：owner、other、group、DSH 原生 Web 是不同身份；
+- **权限**：owner 受控地拥有全局能力，other/group 只能访问自己的会话；
+- **目录**：每个身份对应自己的 responseRoot 和会话 workspace；
+- **能力**：prompt、guard、direct、schedule 等能力挂载到具体会话/Agent，不污染全局。
+
+因此：
+
+```text
+owner      → 全局控制和运维
+other      → 独立私聊目录与上下文
+group      → 群级目录与上下文
+DSH Web    → 原生 Agent，不加载 IM prompt/guard
+```
+
+
 ## 三种会话模式
 
 这是整个产品的核心设计。
