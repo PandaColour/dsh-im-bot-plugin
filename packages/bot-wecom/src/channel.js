@@ -236,3 +236,32 @@ export class WecomChannel extends EventEmitter {
 }
 
 export { decryptWecom, sha1Signature }
+export async function resolveWecomUser({ corpId, corpSecret, apiBase = 'https://qyapi.weixin.qq.com' }, name) {
+  const base = apiBase.replace(/\/$/, '')
+  const tokenResponse = await fetch(`${base}/cgi-bin/gettoken?corpid=${encodeURIComponent(corpId)}&corpsecret=${encodeURIComponent(corpSecret)}`)
+  const tokenData = await tokenResponse.json()
+  if (tokenData.errcode || !tokenData.access_token) {
+    throw new Error(`WeCom token failed: ${tokenData.errcode} ${tokenData.errmsg || ''}`)
+  }
+  const token = tokenData.access_token
+  const deptResponse = await fetch(`${base}/cgi-bin/department/list?access_token=${encodeURIComponent(token)}`)
+  const deptData = await deptResponse.json()
+  if (deptData.errcode) throw new Error(`WeCom department list failed: ${deptData.errcode} ${deptData.errmsg || ''}`)
+  const departments = deptData.department || []
+  const seen = new Set()
+  const users = []
+  for (const department of departments) {
+    const response = await fetch(`${base}/cgi-bin/user/simplelist?access_token=${encodeURIComponent(token)}&department_id=${encodeURIComponent(department.id)}&fetch_child=0`)
+    const data = await response.json()
+    if (data.errcode) continue
+    for (const user of data.userlist || []) {
+      if (seen.has(user.userid)) continue
+      seen.add(user.userid)
+      users.push(user)
+    }
+  }
+  const wanted = String(name || '').trim()
+  const user = users.find(item => item.name === wanted) || users.find(item => String(item.name || '').includes(wanted))
+  if (!user) throw new Error(`未找到企业微信用户：${name}`)
+  return { openId: user.userid, name: user.name }
+}

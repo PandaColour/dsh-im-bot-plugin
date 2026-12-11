@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
       ['host', '回调监听 host', 'text'],
       ['port', '回调监听 port', 'number'],
       ['path', '回调 path', 'text'],
-      ['owners', 'Owner user id（逗号分隔）', 'textarea'],
+      ['ownerNames', 'Owner 企业微信 姓名（逗号分隔）', 'textarea'],
     ]
     function valueOf(value) { return Array.isArray(value) ? value.join(', ') : (value ?? '') }
     function Page() {
@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
       const save = async event => {
         event.preventDefault(); setSaved(''); setError(''); setBusy(true)
         const payload = { ...config }
-        if (typeof payload.owners === 'string') payload.owners = payload.owners.split(',').map(x => x.trim()).filter(Boolean)
+        if (typeof payload.ownerNames === 'string') payload.ownerNames = payload.ownerNames.split(',').map(x => x.trim()).filter(Boolean)
         try {
           const response = await fetch(`${ADMIN}/api/config`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
           const data = await response.json()
@@ -58,7 +58,7 @@ window.__ModuleLoader__.load({
       }
       return h('section', { className: 'wecom-settings' },
         h('style', null, CSS), h('h1', null, '企业微信机器人'),
-        h('p', { className: 'desc' }, '保存后更新本地设置并重启 WeCom channel。带“只写”的字段不会写入设置文件。'),
+        h('p', { className: 'desc' }, '保存后更新本地设置并重启 WeCom channel。带“只写”的字段不会写入设置文件。首次配置请先保存 Corp 凭据，再解析 Owner 姓名。'),
         h('form', { onSubmit: save },
           FIELDS.map(([key, label, type]) => h('label', { className: 'field', key },
             h('span', null, label),

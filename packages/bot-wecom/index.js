@@ -1,6 +1,6 @@
 import os from 'node:os'
 import path from 'node:path'
-import { WecomChannel } from './src/channel.js'
+import { WecomChannel, resolveWecomUser } from './src/channel.js'
 import { AdminServer, loadSettings } from 'dsh-task-orchestrator/src/admin.js'
 
 export const name = 'dsh-bot-wecom'
@@ -16,6 +16,7 @@ export function apply(ctx, config = {}) {
     token: config.token || '',
     encodingAESKey: config.encodingAESKey || '',
     owners: config.owners || [],
+    ownerNames: config.ownerNames || '',
     host: config.host || '0.0.0.0',
     port: config.port || 3001,
     path: config.path || '/wecom',
@@ -69,8 +70,13 @@ export function apply(ctx, config = {}) {
       { key: 'host', label: 'Callback host', type: 'text' },
       { key: 'port', label: 'Callback port', type: 'number' },
       { key: 'path', label: 'Callback path', type: 'text' },
-      { key: 'owners', label: 'owner user ids (comma separated)', type: 'textarea' },
+      { key: 'ownerNames', label: 'Owner 企业微信 姓名 (comma separated)', type: 'textarea' },
     ],
+    resolveOwner: name => resolveWecomUser({
+      corpId: settings.corpId,
+      corpSecret: settings.corpSecret,
+      apiBase: settings.apiBase,
+    }, name),
     onSave: async next => {
       settings = next
       if (!channel && next.corpId && next.corpSecret && next.agentId && next.token && next.encodingAESKey) {
