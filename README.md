@@ -37,7 +37,8 @@ Implemented:
 - JSON task state;
 - DSH Agent runtime adapter;
 - setup/doctor CLIs;
-- local admin pages with real save (not native DSH settings slots).
+- native DSH Web Settings section for Lark/WeCom plus localhost admin API;
+- Lark international (`lark`) and Feishu China (`feishu`) brand setting.
 
 Also implemented:
 

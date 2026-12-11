@@ -61,6 +61,14 @@ export class AdminServer {
   }
 
   async _handle(req, res) {
+    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('access-control-allow-headers', 'content-type')
+    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS')
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204)
+      res.end()
+      return
+    }
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
     if (url.pathname === '/api/config' && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -71,12 +79,17 @@ export class AdminServer {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
       const incoming = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+      const secretKeys = new Set(this.fields.filter(field => field.secret).map(field => field.key))
       const next = { ...this.settings, ...incoming }
-      writeJson(this.file, next)
-      this.settings = next
+      const persisted = { ...next }
+      for (const key of secretKeys) delete persisted[key]
+      writeJson(this.file, persisted)
+      this.settings = persisted
       if (this.onSave) await this.onSave(next)
+      const safe = { ...next }
+      for (const key of secretKeys) delete safe[key]
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, config: next, restartRequired: true }))
+      res.end(JSON.stringify({ ok: true, config: safe, restartRequired: true }))
       return
     }
     if (url.pathname !== '/') {

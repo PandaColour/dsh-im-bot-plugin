@@ -53,6 +53,15 @@ lark-cli config init --app-id cli_xxx --app-secret-stdin --brand lark
 
 ## 2. Install a bot plugin
 
+Brand selection:
+
+```text
+brand: lark    # Lark international
+brand: feishu  # Feishu China
+```
+
+The App ID and App Secret must belong to that brand.
+
 For a local checkout:
 
 ```bash

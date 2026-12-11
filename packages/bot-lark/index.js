@@ -1,4 +1,5 @@
 import os from 'node:os'
+import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { LarkChannel } from './src/channel.js'
 import { AdminServer, loadSettings } from 'dsh-task-orchestrator/src/admin.js'
@@ -12,6 +13,8 @@ export function apply(ctx, config = {}) {
   const defaults = {
     profile: config.profile || '',
     larkCli: config.larkCli || 'lark-cli',
+    brand: config.brand || 'lark',
+    appId: config.appId || '',
     owners: config.owners || [],
     replyOnMention: config.group?.replyOnMention !== false,
     privateGroups: config.group?.privateGroups || [],
@@ -44,13 +47,24 @@ export function apply(ctx, config = {}) {
     host: '127.0.0.1',
     port: Number(config.admin?.port || 0),
     fields: [
-      { key: 'profile', label: 'lark-cli profile', type: 'text' },
+      { key: 'profile', label: 'lark-cli profile (leave empty for default)', type: 'text' },
       { key: 'larkCli', label: 'lark-cli executable', type: 'text' },
+      { key: 'brand', label: 'Brand (lark or feishu)', type: 'text' },
+      { key: 'appId', label: 'Lark App ID', type: 'text' },
+      { key: 'appSecret', label: 'Lark App Secret (write-only)', type: 'password', secret: true },
       { key: 'owners', label: 'owner open_ids (comma separated)', type: 'textarea' },
       { key: 'replyOnMention', label: 'Group requires @ mention', type: 'boolean' },
       { key: 'privateGroups', label: 'Private-style group chat ids (comma separated)', type: 'textarea' },
     ],
     onSave: async next => {
+      if (next.appId && next.appSecret) {
+        await initLarkCli({
+          larkCli: next.larkCli || 'lark-cli',
+          appId: next.appId,
+          appSecret: next.appSecret,
+          brand: next.brand || 'lark',
+        })
+      }
       const owners = Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean)
       const privateGroups = next.privateGroups
       channel.applySettings({
@@ -71,6 +85,21 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => async () => {
     await admin.stop()
     await channel.stop()
+  })
+}
+
+function initLarkCli({ larkCli, appId, appSecret, brand }) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(larkCli, ['config', 'init', '--app-id', appId, '--app-secret-stdin', '--brand', brand], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      shell: process.platform === 'win32',
+      env: process.env,
+    })
+    let err = ''
+    proc.stderr.on('data', chunk => { err += chunk })
+    proc.on('error', reject)
+    proc.on('exit', code => code === 0 ? resolve() : reject(new Error(err.trim() || `lark-cli exited ${code}`)))
+    proc.stdin.end(String(appSecret))
   })
 }
 

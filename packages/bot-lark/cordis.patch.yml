@@ -13,9 +13,11 @@
     - id: bot-lark
       name: dsh-bot-lark
       config:
-        profile: bot-lark
+        profile: ""
+        larkCli: lark-cli
+        brand: lark
         admin:
-          port: 0
+          port: 3081
         owners: []
         group:
           replyOnMention: true

@@ -113,26 +113,24 @@ group:
 隔离：不同用户、不同群默认不共享工作目录
 ```
 
-## 监控
+## 监控与配置入口
 
 当前提供：
 
-- 本地管理页：配置、连接状态、channel 设置；
+- DSH 官方 Web 的 **设置 → Lark 机器人** 页面；
+- 本地管理页（`admin.port`，默认 3081）；
 - `/status`：当前会话的任务列表；
 - `/stop <job-id>`：终止当前会话的后台任务；
 - task JSON 状态文件：可由运维读取；
 - channel 日志和 Host 日志。
 
-管理页只绑定 localhost：
-
-```yaml
-admin:
-  port: 3081
-```
+官方 Web 设置页通过本机管理接口保存配置；本地管理页也可直接打开：
 
 ```text
 http://127.0.0.1:3081/
 ```
+
+两者都只绑定 localhost。
 
 owner 控制全局的方式是：
 
@@ -161,6 +159,7 @@ DeepSeek Harness
 
 ### dsh-bot-lark
 
+- Lark / Feishu 双品牌配置；
 - lark-cli 事件消费；
 - 私聊 / 群聊 / @ 判断；
 - 文本、文件、图片、卡片发送；
@@ -199,7 +198,18 @@ DeepSeek Harness
 - lark-cli（Lark）
 - 可写的 workspace 和 state 目录
 
-### 2. 安装一个 bot
+### 2. 选择品牌
+
+插件支持：
+
+```text
+brand: lark    # Lark 国际版
+brand: feishu  # 国内飞书
+```
+
+App ID / App Secret 必须和品牌一致；切换品牌需要重新用 lark-cli 初始化对应应用。
+
+### 3. 安装一个 bot
 
 ```bash
 dsh plugin --profile bot-lark add file:/path/to/packages/bot-lark
@@ -207,7 +217,7 @@ dsh plugin --profile bot-lark add file:/path/to/packages/bot-lark
 
 一个 profile 只安装一个 `dsh-bot-*`，不同机器人使用不同 profile / `DSH_HOME`。
 
-### 3. 配置
+### 4. 配置
 
 ```yaml
 lark:
@@ -225,7 +235,7 @@ workspace:
     ou_owner: /srv/project
 ```
 
-### 4. 启动
+### 5. 启动
 
 ```bash
 dsh-bot-lark doctor
