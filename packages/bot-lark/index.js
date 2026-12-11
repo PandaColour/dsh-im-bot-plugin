@@ -3,7 +3,7 @@ import os from 'node:os'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { LarkChannel } from './src/channel.js'
-import { AdminServer, loadSettings } from 'dsh-task-orchestrator/src/admin.js'
+import { AdminServer, loadSettings, registerAdminRoutes } from 'dsh-task-orchestrator/src/admin.js'
 import { WorkspaceManager } from 'dsh-task-orchestrator/src/workspace.js'
 
 export const name = 'dsh-bot-lark'
@@ -57,7 +57,8 @@ export function apply(ctx, config = {}) {
     file: settingsFile,
     defaults,
     host: '127.0.0.1',
-    port: Number(config.admin?.port || 0),
+    port: 0,
+    basePath: '/api/im-bot/lark',
     fields: [
       { key: 'responseRoot', label: 'Response root directory', type: 'text' },
       { key: 'larkCli', label: 'lark-cli executable', type: 'text' },
@@ -101,8 +102,9 @@ export function apply(ctx, config = {}) {
   })
 
   channel.start().catch(error => console.error('[dsh-bot-lark] start failed:', error))
-  admin.start().catch(error => console.error('[dsh-bot-lark] admin start failed:', error))
+  const disposeAdmin = registerAdminRoutes(ctx.get?.('webServer'), admin)
   ctx.effect(() => async () => {
+    disposeAdmin()
     await admin.stop()
     await channel.stop()
   })

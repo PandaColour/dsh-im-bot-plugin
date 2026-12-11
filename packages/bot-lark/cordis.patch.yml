@@ -16,8 +16,6 @@
         profile: ""
         larkCli: lark-cli
         brand: lark
-        admin:
-          port: 3081
         owners: []
         group:
             privateGroups: []

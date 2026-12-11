@@ -23,7 +23,7 @@ export function loadSettings(file, defaults) {
 }
 
 export class AdminServer {
-  constructor({ title, file, defaults, fields = [], onSave, resolveOwner = null, host = '127.0.0.1', port = 0 }) {
+  constructor({ title, file, defaults, fields = [], onSave, resolveOwner = null, host = '127.0.0.1', port = 0, basePath = '/api' }) {
     this.title = title
     this.file = file
     this.defaults = defaults
@@ -32,6 +32,7 @@ export class AdminServer {
     this.resolveOwner = resolveOwner
     this.host = host
     this.port = Number(port) || 0
+    this.basePath = String(basePath || '/api').replace(/\/$/, '')
     this.server = null
     this.settings = readJson(file, defaults)
   }
@@ -71,7 +72,7 @@ export class AdminServer {
       return
     }
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
-    if (url.pathname === '/api/resolve-owner' && req.method === 'GET') {
+    if (url.pathname === `${this.basePath}/resolve-owner` && req.method === 'GET') {
       if (!this.resolveOwner) throw new Error('owner resolution is unavailable')
       const name = String(url.searchParams.get('name') || '').trim()
       if (!name) throw new Error('name is required')
@@ -80,12 +81,12 @@ export class AdminServer {
       res.end(JSON.stringify({ ok: true, ...result }))
       return
     }
-    if (url.pathname === '/api/config' && req.method === 'GET') {
+    if (url.pathname === `${this.basePath}/config` && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, config: this.settings }))
       return
     }
-    if (url.pathname === '/api/config' && req.method === 'POST') {
+    if (url.pathname === `${this.basePath}/config` && req.method === 'POST') {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
       const incoming = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
@@ -155,4 +156,17 @@ const r=await fetch('/api/config',{method:'POST',headers:{'content-type':'applic
 document.getElementById('out').textContent=await r.text();});
 </script></body></html>`
   }
+}
+
+export function registerAdminRoutes(webServer, admin) {
+  if (!webServer?.register) return () => {}
+  const disposers = []
+  for (const suffix of ['/config', '/resolve-owner']) {
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: `${admin.basePath}${suffix}`,
+      handler: (req, res) => admin._handle(req, res),
+    }))
+  }
+  return () => { for (const dispose of disposers) { try { dispose() } catch {} } }
 }

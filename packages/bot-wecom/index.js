@@ -1,7 +1,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import { WecomChannel, resolveWecomUser } from './src/channel.js'
-import { AdminServer, loadSettings } from 'dsh-task-orchestrator/src/admin.js'
+import { AdminServer, loadSettings, registerAdminRoutes } from 'dsh-task-orchestrator/src/admin.js'
 import { WorkspaceManager } from 'dsh-task-orchestrator/src/workspace.js'
 
 export const name = 'dsh-bot-wecom'
@@ -65,7 +65,8 @@ export function apply(ctx, config = {}) {
     file: settingsFile,
     defaults,
     host: '127.0.0.1',
-    port: Number(config.admin?.port || 0),
+    port: 0,
+    basePath: '/api/im-bot/wecom',
     fields: [
       { key: 'responseRoot', label: 'Response root directory', type: 'text' },
       { key: 'corpId', label: 'Corp ID', type: 'text' },
@@ -109,8 +110,9 @@ export function apply(ctx, config = {}) {
     },
   })
 
-  admin.start().catch(error => console.error('[dsh-bot-wecom] admin start failed:', error))
+  const disposeAdmin = registerAdminRoutes(ctx.get?.('webServer'), admin)
   ctx.effect(() => async () => {
+    disposeAdmin()
     await admin.stop()
     if (channel) await channel.stop()
   })

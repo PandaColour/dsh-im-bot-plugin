@@ -94,9 +94,8 @@ credential profile and home are implementation details managed by the plugin.
           privateGroups: []
 ```
 
-Or start the local admin page by setting `admin.port` in the bot row, then open
-`http://127.0.0.1:<port>/`. The page saves a private JSON settings file and
-restarts the channel. It is intentionally bound to localhost.
+Settings are served through the DSH Web server under `/api/im-bot/lark` and
+`/api/im-bot/wecom`; no extra management port is opened.
 
 Each bot row has a `responseRoot`. All conversation workspaces,
 `system_prompt.md`, and `base-env/` live below it. `base-env/` is copied into

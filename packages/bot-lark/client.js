@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const ADMIN = 'http://127.0.0.1:3081'
+    const ADMIN = '/api/im-bot/lark'
     const CSS = `
       .lark-settings { padding: 0 24px 24px; max-width: 760px; color: var(--dsw-alias-label-primary); font-family: inherit; }
       .lark-settings h1 { margin: 0 0 8px; font-size: 28px; line-height: 38px; font-weight: 600; }

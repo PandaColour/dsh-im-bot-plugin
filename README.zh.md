@@ -117,7 +117,7 @@ group:
 当前提供：
 
 - DSH 官方 Web 的 **设置 → Lark 机器人** 页面；
-- 本地管理页（`admin.port`，默认 3081）；
+- DSH Web 的 **设置 → Lark 机器人 / 企业微信机器人**；
 - `/status`：当前会话的任务列表；
 - `/stop <job-id>`：终止当前会话的后台任务；
 - task JSON 状态文件：可由运维读取；
