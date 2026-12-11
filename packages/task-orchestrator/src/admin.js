@@ -23,12 +23,13 @@ export function loadSettings(file, defaults) {
 }
 
 export class AdminServer {
-  constructor({ title, file, defaults, fields = [], onSave, host = '127.0.0.1', port = 0 }) {
+  constructor({ title, file, defaults, fields = [], onSave, resolveOwner = null, host = '127.0.0.1', port = 0 }) {
     this.title = title
     this.file = file
     this.defaults = defaults
     this.fields = fields
     this.onSave = onSave
+    this.resolveOwner = resolveOwner
     this.host = host
     this.port = Number(port) || 0
     this.server = null
@@ -70,6 +71,15 @@ export class AdminServer {
       return
     }
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
+    if (url.pathname === '/api/resolve-owner' && req.method === 'GET') {
+      if (!this.resolveOwner) throw new Error('owner resolution is unavailable')
+      const name = String(url.searchParams.get('name') || '').trim()
+      if (!name) throw new Error('name is required')
+      const result = await this.resolveOwner(name)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, ...result }))
+      return
+    }
     if (url.pathname === '/api/config' && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, config: this.settings }))
@@ -81,6 +91,15 @@ export class AdminServer {
       const incoming = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
       const secretKeys = new Set(this.fields.filter(field => field.secret).map(field => field.key))
       const next = { ...this.settings, ...incoming }
+      if (this.resolveOwner && next.ownerNames) {
+        const names = (Array.isArray(next.ownerNames) ? next.ownerNames : String(next.ownerNames).split(','))
+          .map(item => String(item).trim()).filter(Boolean)
+        if (names.length) {
+          const resolved = []
+          for (const name of names) resolved.push((await this.resolveOwner(name)).openId)
+          next.owners = resolved
+        }
+      }
       const persisted = { ...next }
       for (const key of secretKeys) delete persisted[key]
       writeJson(this.file, persisted)
@@ -109,6 +128,15 @@ export class AdminServer {
       }
       if (field.type === 'textarea') {
         return `<label>${esc(field.label)}<textarea data-key="${esc(field.key)}" rows="3">${esc(Array.isArray(value) ? value.join(', ') : value)}</textarea></label>`
+      }
+      if (field.type === 'select') {
+        const current = String(value ?? '')
+        const options = (field.options || []).map(item => {
+          const value = typeof item === 'string' ? item : item.value
+          const label = typeof item === 'string' ? item : item.label
+          return `<option value="${esc(value)}" ${current === String(value) ? 'selected' : ''}>${esc(label)}</option>`
+        }).join('')
+        return `<label>${esc(field.label)}<select data-key="${esc(field.key)}">${options}</select></label>`
       }
       return `<label>${esc(field.label)}<input data-key="${esc(field.key)}" type="${field.type || 'text'}" value="${esc(value)}"></label>`
     }).join('\n')

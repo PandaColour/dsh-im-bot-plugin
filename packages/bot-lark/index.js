@@ -13,9 +13,11 @@ export function apply(ctx, config = {}) {
   const defaults = {
     profile: config.profile || '',
     larkCli: config.larkCli || 'lark-cli',
+    larkCliHome: config.larkCliHome || '',
     brand: config.brand || 'lark',
     appId: config.appId || '',
     owners: config.owners || [],
+    ownerNames: config.ownerNames || '',
     replyOnMention: config.group?.replyOnMention !== false,
     privateGroups: config.group?.privateGroups || [],
   }
@@ -23,6 +25,7 @@ export function apply(ctx, config = {}) {
   const channel = new LarkChannel({
     id: 'lark',
     larkCli: settings.larkCli,
+    larkCliHome: settings.larkCliHome,
     profile: settings.profile,
     owners: settings.owners || [],
     group: settings.group || {},
@@ -47,15 +50,17 @@ export function apply(ctx, config = {}) {
     host: '127.0.0.1',
     port: Number(config.admin?.port || 0),
     fields: [
-      { key: 'profile', label: 'lark-cli profile (leave empty for default)', type: 'text' },
+      { key: 'profile', label: 'lark-cli profile (optional; empty uses default)', type: 'text' },
+      { key: 'larkCliHome', label: 'lark-cli HOME path (optional)', type: 'text' },
       { key: 'larkCli', label: 'lark-cli executable', type: 'text' },
-      { key: 'brand', label: 'Brand (lark or feishu)', type: 'text' },
+      { key: 'brand', label: 'Brand', type: 'select', options: [{ value: 'lark', label: 'Lark 国际版' }, { value: 'feishu', label: '国内飞书' }] },
       { key: 'appId', label: 'Lark App ID', type: 'text' },
       { key: 'appSecret', label: 'Lark App Secret (write-only)', type: 'password', secret: true },
-      { key: 'owners', label: 'owner open_ids (comma separated)', type: 'textarea' },
+      { key: 'ownerNames', label: 'Owner Lark/飞书 姓名 (comma separated)', type: 'textarea' },
       { key: 'replyOnMention', label: 'Group requires @ mention', type: 'boolean' },
       { key: 'privateGroups', label: 'Private-style group chat ids (comma separated)', type: 'textarea' },
     ],
+    resolveOwner: name => resolveOwner(name, channel.larkCli, channel.larkCliHome),
     onSave: async next => {
       if (next.appId && next.appSecret) {
         await initLarkCli({
@@ -63,6 +68,7 @@ export function apply(ctx, config = {}) {
           appId: next.appId,
           appSecret: next.appSecret,
           brand: next.brand || 'lark',
+          larkCliHome: next.larkCliHome || '',
         })
       }
       const owners = Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean)
@@ -70,6 +76,7 @@ export function apply(ctx, config = {}) {
       channel.applySettings({
         profile: next.profile,
         larkCli: next.larkCli,
+        larkCliHome: next.larkCliHome,
         owners,
         group: {
           replyOnMention: next.replyOnMention !== false,
@@ -88,12 +95,41 @@ export function apply(ctx, config = {}) {
   })
 }
 
-function initLarkCli({ larkCli, appId, appSecret, brand }) {
+function runLark(larkCli, args, { input = '', larkCliHome = '' } = {}) {
   return new Promise((resolve, reject) => {
+    const env = { ...process.env }
+    if (larkCliHome) env.LARK_CLI_HOME = larkCliHome
+    const proc = spawn(larkCli, args, {
+      stdio: ['pipe', 'pipe', 'pipe'], shell: process.platform === 'win32', env,
+    })
+    let out = ''
+    let err = ''
+    proc.stdout.on('data', chunk => { out += chunk })
+    proc.stderr.on('data', chunk => { err += chunk })
+    proc.on('error', reject)
+    proc.on('exit', code => code === 0 ? resolve(out) : reject(new Error(err.trim() || `lark-cli exited ${code}`)))
+    proc.stdin.end(input)
+  })
+}
+
+async function resolveOwner(name, larkCli, larkCliHome) {
+  const out = await runLark(larkCli || 'lark-cli', [
+    'contact', '+search-user', '--query', String(name), '--as', 'user', '--format', 'json',
+  ], { larkCliHome })
+  const data = JSON.parse(out)
+  const user = data?.data?.users?.[0]
+  if (!user?.open_id) throw new Error(`未找到用户：${name}`)
+  return { openId: user.open_id, name: user.localized_name || String(name) }
+}
+
+function initLarkCli({ larkCli, appId, appSecret, brand, larkCliHome = '' }) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env }
+    if (larkCliHome) env.LARK_CLI_HOME = larkCliHome
     const proc = spawn(larkCli, ['config', 'init', '--app-id', appId, '--app-secret-stdin', '--brand', brand], {
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: process.platform === 'win32',
-      env: process.env,
+      env,
     })
     let err = ''
     proc.stderr.on('data', chunk => { err += chunk })

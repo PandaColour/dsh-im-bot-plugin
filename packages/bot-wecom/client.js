@@ -4,6 +4,21 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const ADMIN = 'http://127.0.0.1:3082'
+    const CSS = `
+      .wecom-settings { padding: 0 24px 24px; max-width: 760px; color: var(--dsw-alias-label-primary); font-family: inherit; }
+      .wecom-settings h1 { margin: 0 0 8px; font-size: 28px; line-height: 38px; font-weight: 600; }
+      .wecom-settings .desc { margin: 0 0 6px; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 22px; }
+      .wecom-settings .field { display: block; margin: 18px 0; font-size: 14px; line-height: 22px; }
+      .wecom-settings .field span { display: block; margin-bottom: 8px; }
+      .wecom-settings input:not([type=checkbox]), .wecom-settings textarea { display: block; width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px; color: var(--dsw-alias-label-primary); background: transparent; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); font: inherit; outline: none; }
+      .wecom-settings input:focus, .wecom-settings textarea:focus { border-color: var(--dsw-alias-brand-primary-new-colorprimary-new-color); }
+      .wecom-settings textarea { resize: vertical; }
+      .wecom-settings .actions { display: flex; align-items: center; gap: 12px; margin-top: 22px; }
+      .wecom-settings button { min-height: 36px; padding: 0 18px; border: none; border-radius: var(--dsw-radius-md); color: #fff; background: var(--dsw-alias-brand-primary-new-colorprimary-new-color); font: inherit; cursor: pointer; }
+      .wecom-settings button:disabled { opacity: .5; }
+      .wecom-settings .ok { color: var(--dsw-alias-state-success-primary); font-size: 14px; }
+      .wecom-settings .err { color: var(--dsw-alias-state-error-primary); font-size: 14px; }
+    `
     const FIELDS = [
       ['corpId', 'Corp ID', 'text'],
       ['corpSecret', 'Corp Secret（只写）', 'password'],
@@ -20,43 +35,43 @@ window.__ModuleLoader__.load({
       const [config, setConfig] = React.useState(null)
       const [error, setError] = React.useState('')
       const [saved, setSaved] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
       React.useEffect(() => {
         fetch(`${ADMIN}/api/config`).then(r => r.json()).then(data => {
           if (!data.ok) throw new Error(data.error || '读取失败')
           setConfig(data.config)
         }).catch(err => setError(`无法连接本地管理服务（${ADMIN}）：${err.message}`))
       }, [])
-      if (error) return h('section', { style: { padding: 20 } }, h('h2', null, '企业微信机器人'), h('p', null, error))
-      if (!config) return h('section', { style: { padding: 20 } }, h('p', null, '加载中…'))
+      if (error) return h('section', { className: 'wecom-settings' }, h('style', null, CSS), h('h1', null, '企业微信机器人'), h('p', { className: 'err' }, error))
+      if (!config) return h('section', { className: 'wecom-settings' }, h('style', null, CSS), h('p', { className: 'desc' }, '加载中…'))
       const set = (key, value) => setConfig(current => ({ ...current, [key]: value }))
       const save = async event => {
-        event.preventDefault()
-        setSaved('')
+        event.preventDefault(); setSaved(''); setError(''); setBusy(true)
         const payload = { ...config }
         if (typeof payload.owners === 'string') payload.owners = payload.owners.split(',').map(x => x.trim()).filter(Boolean)
         try {
-          const response = await fetch(`${ADMIN}/api/config`, {
-            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-          })
+          const response = await fetch(`${ADMIN}/api/config`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
           const data = await response.json()
           if (!response.ok || !data.ok) throw new Error(data.error || '保存失败')
-          setConfig(data.config)
-          setSaved('已保存，channel 正在重载。')
-        } catch (err) { setError(`保存失败：${err.message}`) }
+          setConfig(data.config); setSaved('已保存，channel 正在重载。')
+        } catch (err) { setError(`保存失败：${err.message}`) } finally { setBusy(false) }
       }
-      return h('section', { style: { padding: 20, maxWidth: 760 } },
-        h('h2', { style: { marginTop: 0 } }, '企业微信机器人'),
-        h('p', null, '保存后更新本地设置并重启 WeCom channel。带“只写”的字段不会写入设置文件。'),
+      return h('section', { className: 'wecom-settings' },
+        h('style', null, CSS), h('h1', null, '企业微信机器人'),
+        h('p', { className: 'desc' }, '保存后更新本地设置并重启 WeCom channel。带“只写”的字段不会写入设置文件。'),
         h('form', { onSubmit: save },
-          FIELDS.map(([key, label, type]) => h('label', { key, style: { display: 'block', margin: '14px 0' } },
-            label,
+          FIELDS.map(([key, label, type]) => h('label', { className: 'field', key },
+            h('span', null, label),
             type === 'textarea'
-              ? h('textarea', { rows: 3, value: valueOf(config[key]), onChange: e => set(key, e.target.value), style: { display: 'block', width: '100%' } })
-              : h('input', { type, value: valueOf(config[key]), onChange: e => set(key, e.target.value), style: { display: 'block', width: '100%', padding: 8 } }),
+              ? h('textarea', { rows: 3, value: valueOf(config[key]), onChange: e => set(key, e.target.value) })
+              : h('input', { type, value: valueOf(config[key]), onChange: e => set(key, e.target.value) }),
           )),
-          h('button', { type: 'submit', style: { padding: '8px 18px' } }, '保存'),
+          h('div', { className: 'actions' },
+            h('button', { type: 'submit', disabled: busy }, busy ? '保存中…' : '保存'),
+            saved ? h('span', { className: 'ok' }, saved) : null,
+            error ? h('span', { className: 'err' }, error) : null,
+          ),
         ),
-        saved ? h('p', { style: { color: 'green' } }, saved) : null,
       )
     }
     return {

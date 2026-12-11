@@ -40,6 +40,7 @@ export class LarkChannel extends EventEmitter {
     id = 'lark',
     larkCli = 'lark-cli',
     profile = '',
+    larkCliHome = '',
     owners = [],
     group = {},
     env = process.env,
@@ -48,23 +49,28 @@ export class LarkChannel extends EventEmitter {
     this.id = id
     this.larkCli = larkCli
     this.profile = profile
+    this.larkCliHome = larkCliHome
     this.owners = new Set(owners)
     this.group = { replyOnMention: true, privateGroups: [], ...group }
     this.env = { ...env }
     if (profile) this.env.LARK_CLI_PROFILE = profile
+    if (larkCliHome) this.env.LARK_CLI_HOME = larkCliHome
     this.proc = new Map()
     this.stopped = true
     this.botOpenId = ''
     this.restartTimers = new Map()
   }
 
-  applySettings({ profile = this.profile, larkCli = this.larkCli, owners = [], group = {} } = {}) {
+  applySettings({ profile = this.profile, larkCli = this.larkCli, larkCliHome = this.larkCliHome, owners = [], group = {} } = {}) {
     this.profile = String(profile || '')
     this.larkCli = String(larkCli || 'lark-cli')
+    this.larkCliHome = String(larkCliHome || '')
     this.owners = new Set(owners)
     this.group = { replyOnMention: true, privateGroups: [], ...group }
     if (this.profile) this.env.LARK_CLI_PROFILE = this.profile
     else delete this.env.LARK_CLI_PROFILE
+    if (this.larkCliHome) this.env.LARK_CLI_HOME = this.larkCliHome
+    else delete this.env.LARK_CLI_HOME
   }
 
   async restart() {
