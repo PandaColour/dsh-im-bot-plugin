@@ -89,7 +89,11 @@ export class TaskOrchestrator {
       workspace,
       sessionId: binding.sessionId || '',
     })
-    this.store.setConversation(key, { ...binding, workspace, sessionId })
+    this.store.setConversation(key, {
+      ...binding, workspace, sessionId,
+      principal: normalized.principal, kind: normalized.kind,
+      channelId: normalized.channelId, conversationId: normalized.conversationId,
+    })
     const dispose = this.runtime.watchSession(sessionId, result => {
       if (!result?.ok || !result.text) return
       const parsed = parseFinalAnswer(result.text)
@@ -214,7 +218,11 @@ export class TaskOrchestrator {
     })
     const session = await started
     if (session.sessionId) {
-      this.store.setConversation(key, { ...binding, workspace, sessionId: session.sessionId })
+      this.store.setConversation(key, {
+        ...binding, workspace, sessionId: session.sessionId,
+        principal: conversation.principal, kind: conversation.kind,
+        channelId: conversation.channelId, conversationId: conversation.conversationId,
+      })
     }
     task.sessionId = session.sessionId || ''
     this._save(task, { status: TASK_STATUS.RUNNING, startedAt: nowIso(this.clock) })

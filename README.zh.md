@@ -285,6 +285,19 @@ $DSH_HOME/im-bot/bots/<appId>/lark-cli-home/
 
 已有默认 lark-cli 配置时，插件会在首次启动时把它复制到该 bot 的专属 HOME；之后事件消费、发送和 owner 查询都使用这个 HOME。
 
+## 读取闸门
+
+other 私聊和群聊的 Agent 会注册 `tools/pre-execute` 闸门：
+
+- 只能访问当前会话工作目录；
+- 拒绝其他会话、其他 bot、DSH state/logs/profiles、lark-cli HOME、bot.yaml、base-source 等路径；
+- 检查 `read` / `write` / `edit` / `apply_patch` / `glob` / `grep` / `bash` / `run_code`；
+- `lark-cli` 不允许读取其他 chat-id；
+- owner 不受限制；
+- DSH 原生 Web Agent 没有 `.im-bot-root`，不加载闸门。
+
+闸门是 JS 实现，不依赖 Python。
+
 ## 上下文与隔离
 
 - 所有模式都在 bot 的 responseRoot 下工作，owner 通过配置和管理页控制全局；

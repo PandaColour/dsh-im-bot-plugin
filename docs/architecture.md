@@ -104,6 +104,16 @@ When `@deepseek-ai/dsh-schedule` is present, `/schedule` creates a Host task
 targeting the conversation's existing Session. The runtime watches that
 session and forwards scheduled turn results back to the channel.
 
+## Read guard
+
+IM-owned Agents register a `tools/pre-execute` guard. It resolves the Agent's
+session cwd, checks `.im-bot-root`, maps the session to its conversation, and
+allows the owner through. Other/group Agents may only access their own
+conversation directory; sibling conversations, DSH state/profiles, lark-cli
+homes, and bot settings are denied. The guard covers filesystem tools, shell
+commands, and chat-id selection in lark-cli. It fails open on internal errors
+and never loads for Web Agents without an IM marker.
+
 ## Final answer handling
 
 The runtime injects the final-answer format only into IM-owned Agents. It parses

@@ -6,6 +6,7 @@ import { WorkspaceManager } from './src/workspace.js'
 import { DshAgentRuntime } from './src/dsh-runtime.js'
 import { TaskHub } from './src/hub.js'
 import { registerTaskTools } from './src/tools.js'
+import { installReadGuard } from './src/guard.js'
 
 export const name = 'dsh-task-orchestrator'
 export const inject = ['agents', 'sessions']
@@ -24,6 +25,7 @@ export function apply(ctx, config = {}) {
     schedule: ctx.get?.('schedule') || null,
   })
   ctx.provide('tasks', hub)
+  installReadGuard(ctx, hub)
   const disposeTools = registerTaskTools(ctx, hub)
   ctx.effect(() => async () => {
     disposeTools()
