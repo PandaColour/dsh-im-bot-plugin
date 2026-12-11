@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import { messageText } from './contracts.js'
-import { installImPrompt } from './prompt.js'
 
 function textOfMessage(message) {
   if (!message) return ''
@@ -9,6 +10,44 @@ function textOfMessage(message) {
     .filter(block => block?.type === 'text' && typeof block.text === 'string')
     .map(block => block.text)
     .join('\n')
+}
+
+const FINAL_ANSWER_SECTION = `## IM 回复格式（唯一输出格式）
+整轮回复只输出一个 JSON 对象，作为最终回复：
+{"action": true, "reply_text": "...", "files": [], "images": [], "continue": false}
+
+- action：布尔值。true = 回复；false = 不发送。
+- reply_text：发给用户的普通文字。
+- files：当前会话工作目录内的文件路径数组。
+- images：图片路径或结构化图表数据数组。
+- continue：本轮结束后是否继续（默认 false）。
+- 不要输出 JSON 之外的文字，不要使用 Markdown 代码块。`
+
+function readResponseTemplate(context) {
+  const cwd = context?.agent?.session?.meta?.cwd || context?.agent?.session?.cwd || ''
+  if (!cwd) return ''
+  try {
+    const root = fs.readFileSync(path.join(cwd, '.im-bot-root'), 'utf8').trim()
+    return fs.readFileSync(path.join(root || cwd, 'system_prompt.md'), 'utf8')
+  } catch {
+    try { return fs.readFileSync(path.join(cwd, 'system_prompt.md'), 'utf8') } catch { return '' }
+  }
+}
+
+function installImPrompt(agentCtx) {
+  if (!agentCtx?.systemPrompt?.section) return
+  agentCtx.systemPrompt.section({
+    name: 'im-bot:response-template',
+    order: 1200,
+    interpolate: false,
+    text: context => readResponseTemplate(context),
+  })
+  agentCtx.systemPrompt.section({
+    name: 'im-bot:final-answer-format',
+    order: 1500,
+    interpolate: false,
+    text: FINAL_ANSWER_SECTION,
+  })
 }
 
 function userMessage(text) {
