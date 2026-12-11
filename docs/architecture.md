@@ -55,6 +55,10 @@ Each bot has its own response root. Conversation workspaces live below it,
 and `system_prompt.md` at the root is injected into each Agent prompt. The
 per-conversation `.im-bot-root` marker points back to that root.
 
+`base-env/` under the response root seeds new other/group workspaces. Its
+contents are copied on first initialization only; owner workspaces are not
+seeded.
+
 ## Workspace allocation
 
 The orchestrator creates a directory on the first message of a conversation:

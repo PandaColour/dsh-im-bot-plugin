@@ -48,3 +48,16 @@ test('conversation workspace records its response root marker', async () => {
   const target = await manager.ensure({ channelId: 'lark', conversationId: 'chat', principal: { id: 'u' } })
   assert.equal(fs.readFileSync(path.join(target, '.im-bot-root'), 'utf8'), dir)
 })
+
+test('base-env is copied for other/group, not owner', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-base-env-'))
+  fs.mkdirSync(path.join(dir, 'base-env', 'nested'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'base-env', 'seed.txt'), 'seed')
+  fs.writeFileSync(path.join(dir, 'base-env', 'nested', 'x.txt'), 'x')
+  const manager = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
+  const other = await manager.ensure({ channelId: 'lark', conversationId: 'ou_user', principal: { id: 'ou_user', isOwner: false } })
+  assert.equal(fs.readFileSync(path.join(other, 'seed.txt'), 'utf8'), 'seed')
+  assert.equal(fs.readFileSync(path.join(other, 'nested', 'x.txt'), 'utf8'), 'x')
+  const owner = await manager.ensure({ channelId: 'lark', conversationId: 'ou_owner', principal: { id: 'ou_owner', isOwner: true } })
+  assert.equal(fs.existsSync(path.join(owner, 'seed.txt')), false)
+})

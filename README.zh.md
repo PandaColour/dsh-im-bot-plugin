@@ -263,6 +263,14 @@ responseRoot: /srv/lark-bot/workspaces
 /srv/lark-bot/workspaces/system_prompt.md
 ```
 
+目录下还可以放：
+
+```text
+/srv/lark-bot/workspaces/base-env/
+```
+
+`base-env` 是初始化模板。other 私聊和群聊第一次创建自己的 workspace 时，会把 `base-env` 下的所有内容复制过去；owner 私聊不会复制。
+
 每个会话目录会记录 `.im-bot-root`，Agent 的 system prompt 会读取该根目录下的 `system_prompt.md`。修改模板后，已有会话会在下一次 prompt 组装时读取新模板。
 
 ## 上下文与隔离

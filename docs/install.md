@@ -98,8 +98,9 @@ Or start the local admin page by setting `admin.port` in the bot row, then open
 `http://127.0.0.1:<port>/`. The page saves a private JSON settings file and
 restarts the channel. It is intentionally bound to localhost.
 
-Each bot row has a `responseRoot`. All conversation workspaces and the
-`system_prompt.md` template live below it.
+Each bot row has a `responseRoot`. All conversation workspaces,
+`system_prompt.md`, and `base-env/` live below it. `base-env/` is copied into
+each newly initialized other/group workspace.
 
 Workspace settings belong to the orchestrator row:
 

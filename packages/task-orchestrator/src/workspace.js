@@ -18,9 +18,14 @@ export class WorkspaceManager {
 
   async ensure(conversation) {
     const target = this.resolve(conversation)
+    const existed = await exists(target)
     await fs.mkdir(target, { recursive: true })
+    await fs.mkdir(path.join(this.root, 'base-env'), { recursive: true }).catch(() => {})
     if (target !== this.root) {
       await fs.writeFile(path.join(target, '.im-bot-root'), this.root, { flag: 'w' }).catch(() => {})
+      if (!existed && !conversation?.principal?.isOwner) {
+        await copyBaseEnv(this.root, target)
+      }
     }
     return target
   }
@@ -43,5 +48,23 @@ export class WorkspaceManager {
       safeSegment(conversation.channelId),
       safeSegment(conversation.conversationId),
     )
+  }
+}
+
+async function exists(target) {
+  try { await fs.access(target); return true } catch { return false }
+}
+
+async function copyBaseEnv(root, target) {
+  const source = path.join(root, 'base-env')
+  let entries
+  try { entries = await fs.readdir(source, { withFileTypes: true }) } catch { return }
+  for (const entry of entries) {
+    await fs.cp(path.join(source, entry.name), path.join(target, entry.name), {
+      recursive: true,
+      force: false,
+      errorOnExist: false,
+      dereference: false,
+    }).catch(() => {})
   }
 }
