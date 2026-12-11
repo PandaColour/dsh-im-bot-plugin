@@ -273,6 +273,18 @@ responseRoot: /srv/lark-bot/workspaces
 
 每个会话目录会记录 `.im-bot-root`，Agent 的 system prompt 会读取该根目录下的 `system_prompt.md`。修改模板后，已有会话会在下一次 prompt 组装时读取新模板。
 
+## lark-cli HOME 隔离
+
+每个 Lark bot 由插件内部管理独立 HOME：
+
+```text
+$DSH_HOME/im-bot/bots/<appId>/lark-cli-home/
+```
+
+用户只需要填写 App ID / App Secret，不需要配置 profile 或 HOME。
+
+已有默认 lark-cli 配置时，插件会在首次启动时把它复制到该 bot 的专属 HOME；之后事件消费、发送和 owner 查询都使用这个 HOME。
+
 ## 上下文与隔离
 
 - 所有模式都在 bot 的 responseRoot 下工作，owner 通过配置和管理页控制全局；

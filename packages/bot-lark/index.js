@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
@@ -26,11 +27,12 @@ export function apply(ctx, config = {}) {
     ...defaults,
     responseRoot: defaults.responseRoot,
   })
+  const managed = managedLarkHome(home, settings)
   const channel = new LarkChannel({
     id: 'lark',
     larkCli: settings.larkCli,
-    larkCliHome: settings.larkCliHome,
-    profile: settings.profile,
+    larkCliHome: managed.home,
+    profile: managed.profile,
     owners: settings.owners || [],
     group: settings.group || {},
     env: process.env,
@@ -65,7 +67,7 @@ export function apply(ctx, config = {}) {
       { key: 'ownerNames', label: 'Owner Lark/飞书 姓名 (comma separated)', type: 'textarea' },
       { key: 'privateGroups', label: 'Private-style group chat ids (comma separated)', type: 'textarea' },
     ],
-    resolveOwner: name => resolveOwner(name, channel.larkCli, channel.larkCliHome),
+    resolveOwner: name => resolveOwner(name, channel.larkCli, channel.larkCliHome, channel.profile),
     onSave: async next => {
       if (next.appId && next.appSecret) {
         await initLarkCli({
@@ -73,16 +75,17 @@ export function apply(ctx, config = {}) {
           appId: next.appId,
           appSecret: next.appSecret,
           brand: next.brand || 'lark',
-          larkCliHome: next.larkCliHome || '',
+          larkCliHome: managed.home,
+          profile: managed.profile,
         })
       }
       const owners = Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean)
       const privateGroups = next.privateGroups
       if (next.responseRoot) orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot, mode: 'per_conversation' })
       channel.applySettings({
-        profile: next.profile,
+        profile: managed.profile,
         larkCli: next.larkCli,
-        larkCliHome: next.larkCliHome,
+        larkCliHome: managed.home,
         owners,
         group: {
           privateGroups: Array.isArray(privateGroups) ? privateGroups : String(privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
@@ -100,10 +103,11 @@ export function apply(ctx, config = {}) {
   })
 }
 
-function runLark(larkCli, args, { input = '', larkCliHome = '' } = {}) {
+function runLark(larkCli, args, { input = '', larkCliHome = '', profile = '' } = {}) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env }
     if (larkCliHome) env.LARK_CLI_HOME = larkCliHome
+    if (profile) env.LARK_CLI_PROFILE = profile
     const proc = spawn(larkCli, args, {
       stdio: ['pipe', 'pipe', 'pipe'], shell: process.platform === 'win32', env,
     })
@@ -117,21 +121,23 @@ function runLark(larkCli, args, { input = '', larkCliHome = '' } = {}) {
   })
 }
 
-async function resolveOwner(name, larkCli, larkCliHome) {
+async function resolveOwner(name, larkCli, larkCliHome, profile) {
   const out = await runLark(larkCli || 'lark-cli', [
     'contact', '+search-user', '--query', String(name), '--as', 'user', '--format', 'json',
-  ], { larkCliHome })
+  ], { larkCliHome, profile })
   const data = JSON.parse(out)
   const user = data?.data?.users?.[0]
   if (!user?.open_id) throw new Error(`未找到用户：${name}`)
   return { openId: user.open_id, name: user.localized_name || String(name) }
 }
 
-function initLarkCli({ larkCli, appId, appSecret, brand, larkCliHome = '' }) {
+function initLarkCli({ larkCli, appId, appSecret, brand, larkCliHome = '', profile = '' }) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env }
     if (larkCliHome) env.LARK_CLI_HOME = larkCliHome
-    const proc = spawn(larkCli, ['config', 'init', '--app-id', appId, '--app-secret-stdin', '--brand', brand], {
+    const args = ['config', 'init', '--app-id', appId, '--app-secret-stdin', '--brand', brand]
+    if (profile) args.push('--name', profile)
+    const proc = spawn(larkCli, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: process.platform === 'win32',
       env,
@@ -142,6 +148,27 @@ function initLarkCli({ larkCli, appId, appSecret, brand, larkCliHome = '' }) {
     proc.on('exit', code => code === 0 ? resolve() : reject(new Error(err.trim() || `lark-cli exited ${code}`)))
     proc.stdin.end(String(appSecret))
   })
+}
+
+function managedLarkHome(home, settings) {
+  const botId = String(settings.appId || settings.profile || 'lark').replace(/[^A-Za-z0-9._-]+/g, '_')
+  const target = path.join(home, 'im-bot', 'bots', botId, 'lark-cli-home')
+  const profile = String(settings.appId || settings.profile || '')
+  fs.mkdirSync(target, { recursive: true, mode: 0o700 })
+  const targetConfig = path.join(target, 'config.json')
+  if (!fs.existsSync(targetConfig)) {
+    const sourceHome = process.env.LARK_CLI_HOME || path.join(os.homedir(), '.lark-cli')
+    const sourceConfig = path.join(sourceHome, 'config.json')
+    try {
+      const raw = JSON.parse(fs.readFileSync(sourceConfig, 'utf8'))
+      const apps = Array.isArray(raw.apps) ? raw.apps : []
+      if (!settings.appId || apps.some(app => app.appId === settings.appId)) {
+        fs.copyFileSync(sourceConfig, targetConfig)
+        try { fs.chmodSync(targetConfig, 0o600) } catch {}
+      }
+    } catch {}
+  }
+  return { home: target, profile }
 }
 
 export { LarkChannel } from './src/channel.js'

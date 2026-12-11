@@ -49,6 +49,14 @@ runtime.cancel(sessionId)
 The DSH adapter creates/resumes an Agent through `ctx.agents`, sends a
 follow-up message, and resolves the task at `turn/end`.
 
+## Managed lark-cli home
+
+Each Lark bot derives its own lark-cli home under
+`$DSH_HOME/im-bot/bots/<appId>/lark-cli-home`. Existing default lark-cli
+configuration is copied once when the app matches. Runtime and setup commands
+always set `LARK_CLI_HOME` and the app-id profile, so multiple bots do not share
+credentials or event-bus state.
+
 ## Response root and prompt template
 
 Each bot has its own response root. Conversation workspaces live below it,
