@@ -20,6 +20,7 @@ DeepSeek Harness IM bot plugins.
 |---|---|
 | `dsh-bot-lark` | Lark/Feishu channel, DSH Web settings, setup CLI |
 | `dsh-bot-wecom` | WeCom channel, DSH Web settings, setup CLI |
+| `dsh-bot-qq` | QQ official bot WebSocket channel, DSH Web settings |
 | `dsh-task-orchestrator` | Channel-neutral session/task state machine |
 
 Installing a bot package installs and activates `dsh-task-orchestrator`.
@@ -41,6 +42,7 @@ Implemented:
 - channel adapter contract;
 - Lark event consumer and sender;
 - WeCom callback server and outbound sender;
+- QQ official bot WebSocket channel;
 - per-conversation workspace directories;
 - default → branch with foreground timeout;
 - branch/direct progress and cancellation;

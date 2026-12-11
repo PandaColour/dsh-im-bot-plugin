@@ -168,7 +168,7 @@ owner 控制全局的方式是：
 Lark / 企业微信
       │
       ▼
-dsh-bot-lark / dsh-bot-wecom
+dsh-bot-lark / dsh-bot-wecom / dsh-bot-qq
       │  IncomingMessage
       ▼
 dsh-task-orchestrator
@@ -194,6 +194,15 @@ DeepSeek Harness
 - 文本、文件、图片发送；
 - DSH Web 设置页；
 - setup / doctor CLI。
+
+### dsh-bot-qq
+
+- QQ 官方机器人 WebSocket gateway；
+- C2C 私聊、群聊 @ 消息；
+- access_token 自动刷新和断线重连；
+- 被动回复携带 msg_id；
+- DSH Web 设置页；
+- 当前发送支持文本，富媒体上传待补。
 
 ### dsh-task-orchestrator
 

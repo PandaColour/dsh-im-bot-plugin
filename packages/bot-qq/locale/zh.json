@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "QQ 机器人",
+    "description": "通过 QQ 官方机器人 WebSocket 接入私聊和群聊，使用 DeepSeek Harness 处理消息。",
+    "detail": "docs/DETAIL.md"
+  }
+}

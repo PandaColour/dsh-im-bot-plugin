@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "QQ bot",
+    "description": "Connects QQ official bot private and group messages to DeepSeek Harness.",
+    "detail": "docs/DETAIL.md"
+  }
+}

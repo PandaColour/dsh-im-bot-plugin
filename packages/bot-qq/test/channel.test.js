@@ -1,0 +1,48 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { QQChannel } from '../src/channel.js'
+
+function channel(extra = {}) {
+  return new QQChannel({ appId: 'app', clientSecret: 'secret', owners: ['owner-1'], ...extra })
+}
+
+test('QQ c2c event maps to an owner private conversation', () => {
+  const qq = channel()
+  const messages = []
+  qq.on('message', message => messages.push(message))
+  qq._dispatch('C2C_MESSAGE_CREATE', {
+    id: 'msg-1',
+    content: 'hello',
+    author: { user_openid: 'owner-1', bot: false },
+  }, { id: 'event-1' })
+  assert.equal(messages[0].kind, 'private')
+  assert.equal(messages[0].conversationId, 'owner-1')
+  assert.equal(messages[0].principal.isOwner, true)
+  assert.equal(messages[0].metadata.replyTo, 'msg-1')
+})
+
+test('QQ group event requires the @ group event', () => {
+  const qq = channel()
+  const messages = []
+  qq.on('message', message => messages.push(message))
+  qq._dispatch('GROUP_AT_MESSAGE_CREATE', {
+    id: 'msg-2', content: 'group hello', group_openid: 'group-1',
+    author: { member_openid: 'member-1', bot: false },
+  }, { id: 'event-2' })
+  assert.equal(messages[0].kind, 'group')
+  assert.equal(messages[0].conversationId, 'group-1')
+  assert.equal(messages[0].principal.isOwner, false)
+})
+
+test('QQ send uses the passive msg_id endpoint', async () => {
+  const qq = channel()
+  const calls = []
+  qq._api = async (path, options) => { calls.push({ path, options }); return {} }
+  await qq.send({
+    kind: 'private', conversationId: 'user-1',
+    metadata: { qqScene: 'c2c', replyTo: 'msg-1' },
+  }, { text: 'reply' })
+  assert.match(calls[0].path, /\/v2\/users\/user-1\/messages/)
+  assert.equal(calls[0].options.body.msg_id, 'msg-1')
+  assert.equal(calls[0].options.body.content, 'reply')
+})

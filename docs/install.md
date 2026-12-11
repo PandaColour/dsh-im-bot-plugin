@@ -135,6 +135,8 @@ Verify:
 - `/stop <job-id>` cancels a direct or branch task.
 - `/schedule <seconds> <instruction>` writes a workspace `scheduled.json`; the Host launches a headless DSH process when due.
 
+QQ uses the official WebSocket gateway: install `packages/bot-qq`, set App ID / App Secret and owner openids in **Settings → QQ 机器人**. No public callback URL is needed.
+
 The orchestrator exposes `direct_submit`, `direct_status`, and
 `direct_cancel` to agents when the DSH tools service is loaded.
 
