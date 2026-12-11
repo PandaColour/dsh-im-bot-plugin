@@ -108,6 +108,15 @@ workspace. The task prompt contains the command and the Node
 `.lark_schedule_cli.js` suggestions. This is a one-off process, not the chat
 Session and not a persistent independent session.
 
+## Independent direct runner
+
+Direct tasks are written to `$DSH_HOME/im-bot/direct/*.json` and executed by a
+detached Node `direct_runner.js`. The runner heartbeats every 30 seconds; the
+Host adopts live runners after restart, fails dead/stale runners, and sends
+the final answer. Duration stats include branch and direct samples; a branch
+milestone (first 10, then every 50) spawns a fresh headless DSH session for
+category classification.
+
 ## Read guard
 
 IM-owned Agents register a `tools/pre-execute` guard. It resolves the Agent's

@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { runHeadless } from './dsh-runner.js'
 
 const WINDOW = 50
 const DONE = new Set(['done'])
@@ -37,9 +38,11 @@ function conversationName(conversation) {
 }
 
 export class DurationStats {
-  constructor({ store, window = WINDOW } = {}) {
+  constructor({ store, window = WINDOW, classifier = runHeadless } = {}) {
     this.store = store
     this.window = window
+    this.classifier = classifier
+    this.classifying = new Set()
   }
 
   samples(task) {
@@ -66,6 +69,24 @@ export class DurationStats {
   record(task) {
     if (!task?.workspace || !['branch', 'direct'].includes(task.runtimeType)) return
     const samples = this.samples(task).slice(0, this.window)
+    const state = this._readState(task.workspace)
+    this._writeDoc(task, samples, state.conclusion || '')
+    this._maybeClassify(task, samples, state)
+  }
+
+  _statePath(workspace) { return path.join(workspace, '.duration-stats.json') }
+  _readState(workspace) {
+    try { return JSON.parse(fs.readFileSync(this._statePath(workspace), 'utf8')) } catch { return {} }
+  }
+  _writeState(workspace, state) {
+    try {
+      const tmp = `${this._statePath(workspace)}.tmp${process.pid}`
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2))
+      fs.renameSync(tmp, this._statePath(workspace))
+    } catch {}
+  }
+
+  _writeDoc(task, samples, conclusion = '') {
     const durs = samples.map(item => item.dur)
     const branch = samples.filter(item => item.source === 'branch').length
     const direct = samples.length - branch
@@ -91,7 +112,8 @@ export class DurationStats {
       lines.push('- 暂无完成样本。正常跑；超过 5 分钟会自动转 branch。')
     } else {
       lines.push(`- 中位：${minutes(p50)}｜p90：${minutes(p90)}｜最长：${minutes(Math.max(...durs))}`)
-      if (p50 > 300) lines.push('- 本会话典型任务已超过 5 分钟：同量级任务开跑前直接 direct。')
+      if (conclusion) lines.push(`- ${conclusion}`)
+      else if (p50 > 300) lines.push('- 本会话典型任务已超过 5 分钟：同量级任务开跑前直接 direct。')
       else if (p90 > 300) lines.push(`- 多数任务 5 分钟内完成；接近或超过 p90（${minutes(p90)}）的任务建议 direct。`)
       else lines.push('- 长任务基本都在 5 分钟内：正常跑即可；预计超过 5 分钟直接 direct。')
       if (samples.length < 10) lines.push('- 样本少于 10 次，仅作参考，不要机械套用。')
@@ -109,6 +131,71 @@ export class DurationStats {
       fs.writeFileSync(file, `${lines.join('\n')}\n`)
     } catch {}
   }
+
+  async _maybeClassify(task, samples, state) {
+    const branchCount = samples.filter(item => item.source === 'branch').length
+    if (branchCount < 10) return
+    const last = Number(state.lastClassified || 0)
+    const target = last < 10 ? 10 : (Math.floor(last / 50) + 1) * 50
+    if (branchCount < target) return
+    if (state.lastAttempt && Date.now() - Number(state.lastAttempt) < 60 * 60 * 1000) return
+    if (this.classifying.has(task.workspace)) return
+    this.classifying.add(task.workspace)
+    this._writeState(task.workspace, { ...state, lastAttempt: Date.now() })
+    try {
+      const records = samples.map((item, index) =>
+        `${index + 1}. job_id=${item.jobId}｜source=${item.source}｜耗时=${minutes(item.dur)}｜任务=${String(item.command || '').slice(0, 200)}`
+      ).join('\n')
+      const prompt = [
+        '请根据任务命令和耗时，对本会话的后台任务做粗略归类。',
+        '只输出一个 JSON 对象，不要代码块，不要解释：',
+        '{"categories":{"<job_id>":"<类型>"},"conclusion":"<200 字以内结论>"}',
+        '',
+        '分类可用：分析报告、数据采集、工程执行、整理迁移、媒体处理、其他。',
+        `规则：来源 branch 是前台跑满 5 分钟转后台；来源 direct 是预判超时后投递；两者时长口径一致。`,
+        '',
+        records,
+      ].join('\n')
+      const result = await this.classifier({
+        cwd: task.workspace,
+        prompt,
+        systemPrompt: '你是任务耗时归类器。只输出要求的 JSON。',
+        permissionMode: 'workspace-write',
+        timeoutMs: 5 * 60 * 1000,
+      })
+      if (!result?.ok) return
+      const parsed = parseJson(result.text)
+      if (!parsed) return
+      const categories = parsed.categories && typeof parsed.categories === 'object' ? parsed.categories : {}
+      for (const item of samples) {
+        const category = categories[item.jobId]
+        if (!category) continue
+        const stored = this.store.getTask(item.jobId)
+        if (stored) this.store.setTask(item.jobId, { ...stored, category: String(category).slice(0, 24) })
+      }
+      const latest = this.samples(task).slice(0, this.window)
+      const conclusion = String(parsed.conclusion || '').slice(0, 500)
+      this._writeState(task.workspace, { ...this._readState(task.workspace), lastClassified: branchCount, conclusion })
+      this._writeDoc(task, latest, conclusion)
+    } catch {} finally {
+      this.classifying.delete(task.workspace)
+    }
+  }
+
+}
+
+function parseJson(text) {
+  const raw = String(text || '').trim()
+  const candidates = [raw]
+  const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  if (fence) candidates.push(fence[1].trim())
+  const first = raw.indexOf('{')
+  const last = raw.lastIndexOf('}')
+  if (first >= 0 && last > first) candidates.push(raw.slice(first, last + 1))
+  for (const value of candidates) {
+    try { return JSON.parse(value) } catch {}
+  }
+  return null
 }
 
 export const DIRECT_SECTION = `## 后台长任务

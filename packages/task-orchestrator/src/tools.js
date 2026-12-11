@@ -31,7 +31,7 @@ export function registerTaskTools(ctx, hub) {
         text: String(args.text || ''),
         alias: String(args.alias || ''),
       })
-      return { id: task.id, status: task.status, runtimeType: task.runtimeType }
+      return { id: task.id, status: task.status, runtimeType: 'direct' }
     },
   }))
 
@@ -46,6 +46,11 @@ export function registerTaskTools(ctx, hub) {
       const tasks = hub.store.listTasks({ conversationKey: conversation.key })
         .filter(task => task.runtimeType === 'direct' || task.runtimeType === 'branch')
         .map(task => ({ id: task.id, status: task.status, alias: task.alias, runtimeType: task.runtimeType }))
+      if (hub.direct) {
+        for (const task of hub.direct.list(conversation.key)) {
+          if (!tasks.some(item => item.id === task.id)) tasks.push({ id: task.id, status: task.status, alias: task.alias, runtimeType: 'direct' })
+        }
+      }
       return { tasks }
     },
   }))
@@ -65,7 +70,7 @@ export function registerTaskTools(ctx, hub) {
       if (!conversation) throw new Error('no IM conversation is bound to this session')
       const channel = hub.channels.get(conversation.channelId)
       if (!channel) throw new Error('IM channel is not loaded')
-      const task = await channel.cancel(String(args.id || ''))
+      const task = hub.direct ? hub.direct.cancel(String(args.id || '')) : await channel.cancel(String(args.id || ''))
       return { id: task.id, status: task.status }
     },
   }))

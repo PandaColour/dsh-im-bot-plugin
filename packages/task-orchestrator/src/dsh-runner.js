@@ -27,15 +27,22 @@ function parseNdjson(text) {
   return final
 }
 
-export async function runScheduledDsh({ cwd, prompt, permissionMode = 'workspace-write', timeoutMs = 30 * 60 * 1000 } = {}) {
+export async function runHeadless({
+  cwd,
+  prompt,
+  systemPrompt = '',
+  permissionMode = 'workspace-write',
+  timeoutMs = 30 * 60 * 1000,
+  onChild = null,
+} = {}) {
   const cli = process.env.DSH_BIN || process.argv[1] || 'dsh'
   const args = [
     '--profile', 'headless', '--json',
     '--permission-mode', permissionMode,
     '--approval-policy', 'never',
-    '--append-prompt', readSystemPrompt(cwd),
-    '--', String(prompt || ''),
   ]
+  if (systemPrompt) args.push('--append-prompt', systemPrompt)
+  args.push('--', String(prompt || ''))
   return await new Promise(resolve => {
     let stdout = ''
     let stderr = ''
@@ -50,6 +57,7 @@ export async function runScheduledDsh({ cwd, prompt, permissionMode = 'workspace
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
+    try { onChild?.(child) } catch {}
     const finish = result => {
       if (done) return
       done = true
@@ -58,7 +66,7 @@ export async function runScheduledDsh({ cwd, prompt, permissionMode = 'workspace
     }
     const timer = setTimeout(() => {
       try { child.kill('SIGKILL') } catch {}
-      finish({ ok: false, error: '定时任务执行超时' })
+      finish({ ok: false, error: 'headless task timed out' })
     }, timeoutMs)
     child.stdout.on('data', chunk => { stdout += chunk })
     child.stderr.on('data', chunk => { stderr += chunk })
@@ -67,9 +75,16 @@ export async function runScheduledDsh({ cwd, prompt, permissionMode = 'workspace
       const final = parseNdjson(stdout)
       if (code !== 0) return finish({ ok: false, error: (stderr || `dsh exited ${code}`).slice(-1000) })
       if (!final || final.reason?.kind === 'error') {
-        return finish({ ok: false, error: final?.reason?.error?.message || '定时任务没有 final 输出' })
+        return finish({ ok: false, error: final?.reason?.error?.message || 'headless task produced no final output' })
       }
       finish({ ok: true, text: String(final.text || ''), sessionId: String(final.sessionId || '') })
     })
+  })
+}
+
+export async function runScheduledDsh(options = {}) {
+  return runHeadless({
+    ...options,
+    systemPrompt: options.systemPrompt || readSystemPrompt(options.cwd),
   })
 }

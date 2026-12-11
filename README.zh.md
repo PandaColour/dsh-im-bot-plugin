@@ -347,7 +347,9 @@ other 私聊和群聊的 Agent 会注册 `tools/pre-execute` 闸门：
 - 按任务类型（分析报告、数据采集、工程执行等）的 p50/p90；
 - 下一次任务是否建议 direct。
 
-当前分类是本地关键词归类，不调用模型；Python 版的每 10/50 次 LLM 归类尚未迁移。
+首次满 10 条 branch、之后每满 50 条 branch，会启动一个新的 DSH headless session 做 LLM 归类；direct 完成只刷新统计，不触发归类。
+
+direct 现在由独立的 `direct_runner.js` 进程执行，带 30 秒心跳；Host 重启不会杀掉 runner，启动时会接管未完成任务并回收失联 runner。
 
 ## 常用命令
 

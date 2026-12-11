@@ -2,7 +2,7 @@ import { TaskOrchestrator } from './orchestrator.js'
 import { WorkspaceManager } from './workspace.js'
 
 export class TaskHub {
-  constructor({ runtime, store, workspaces, config = {}, logger, schedule = null, scheduler = null }) {
+  constructor({ runtime, store, workspaces, config = {}, logger, schedule = null, scheduler = null, direct = null }) {
     this.runtime = runtime
     this.store = store
     this.workspaces = workspaces
@@ -10,6 +10,7 @@ export class TaskHub {
     this.logger = logger
     this.schedule = schedule
     this.scheduler = scheduler
+    this.direct = direct
     this.channels = new Map()
   }
 
@@ -29,6 +30,7 @@ export class TaskHub {
         logger: this.logger,
         schedule: this.schedule,
         scheduler: this.scheduler,
+        direct: this.direct,
       })
       this.channels.set(channel.id, orchestrator)
     }
@@ -56,10 +58,10 @@ export class TaskHub {
   async submitDirectForSession(sessionId, { text, alias = '' } = {}) {
     const conversation = this.conversationForSession(sessionId)
     if (!conversation) throw new Error('no IM conversation is bound to this session')
+    if (this.direct) return this.direct.submit({ conversation, text, alias })
     const channel = this.channels.get(conversation.channelId)
     if (!channel) throw new Error(`channel not found: ${conversation.channelId}`)
-    const orchestrator = channel
-    return orchestrator.submitDirect({ conversation, text, alias })
+    return channel.submitDirect({ conversation, text, alias })
   }
 
   async shutdown() {

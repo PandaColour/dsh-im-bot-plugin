@@ -29,6 +29,7 @@ export class TaskOrchestrator {
     logger = defaultLogger,
     schedule = null,
     scheduler = null,
+    direct = null,
   }) {
     if (!channel) throw new Error('channel is required')
     if (!runtime) throw new Error('runtime is required')
@@ -51,6 +52,7 @@ export class TaskOrchestrator {
     this.log = logger
     this.scheduleService = schedule
     this.scheduler = scheduler
+    this.direct = direct
     this.durationStats = new DurationStats({ store })
     this.scheduleDisposers = new Set()
     this.lanes = new Map()
@@ -72,6 +74,7 @@ export class TaskOrchestrator {
 
   async submitDirect({ conversation, text, alias = '', source = 'agent' }) {
     if (this.stopped) throw new Error('orchestrator is stopped')
+    if (this.direct) return this.direct.submit({ conversation, text, alias })
     const normalized = normalizeConversation(conversation)
     const key = conversationKey(normalized)
     const active = this.store.listTasks({ conversationKey: key })
