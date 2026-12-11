@@ -316,6 +316,16 @@ export class TaskOrchestrator {
         currentSession = await currentSession.followup(FINAL_ANSWER_CORRECTION)
         current = await currentSession.result
       } catch (error) {
+        if (!sessionRetried && Number(this.config.sessionRetries ?? 1) > 0) {
+          sessionRetried = true
+          try {
+            currentSession = await this._restartSession(task, originalText)
+            current = await currentSession.result
+            continue
+          } catch (retryError) {
+            return this._finish(task, { ok: false, error: errorText(retryError) })
+          }
+        }
         return this._finish(task, { ok: false, error: errorText(error) })
       }
     }
