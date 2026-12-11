@@ -69,15 +69,20 @@ export function apply(ctx, config = {}) {
     ],
     resolveOwner: name => resolveOwner(name, channel.larkCli, channel.larkCliHome, channel.profile),
     onSave: async next => {
-      if (next.appId && next.appSecret) {
-        await initLarkCli({
-          larkCli: next.larkCli || 'lark-cli',
-          appId: next.appId,
-          appSecret: next.appSecret,
-          brand: next.brand || 'lark',
-          larkCliHome: managed.home,
-          profile: managed.profile,
-        })
+      if (next.appId && next.appSecret && !hasAppConfig(managed.home, next.appId)) {
+        try {
+          await initLarkCli({
+            larkCli: next.larkCli || 'lark-cli',
+            appId: next.appId,
+            appSecret: next.appSecret,
+            brand: next.brand || 'lark',
+            larkCliHome: managed.home,
+            profile: managed.profile,
+          })
+        } catch (error) {
+          if (!isRateLimit(error)) throw error
+          console.warn('[dsh-bot-lark] lark-cli saved credentials but verification was rate limited:', error.message)
+        }
       }
       const owners = Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean)
       const privateGroups = next.privateGroups
@@ -142,12 +147,25 @@ function initLarkCli({ larkCli, appId, appSecret, brand, larkCliHome = '', profi
       shell: process.platform === 'win32',
       env,
     })
+    let out = ''
     let err = ''
+    proc.stdout.on('data', chunk => { out += chunk })
     proc.stderr.on('data', chunk => { err += chunk })
     proc.on('error', reject)
-    proc.on('exit', code => code === 0 ? resolve() : reject(new Error(err.trim() || `lark-cli exited ${code}`)))
+    proc.on('exit', code => code === 0 ? resolve() : reject(new Error(`${err}\n${out}`.trim() || `lark-cli exited ${code}`)))
     proc.stdin.end(String(appSecret))
   })
+}
+
+function hasAppConfig(home, appId) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8'))
+    return (raw.apps || []).some(app => app.appId === appId)
+  } catch { return false }
+}
+
+function isRateLimit(error) {
+  return /rate_limit|429|TAT endpoint rate limited/i.test(String(error?.message || error || ''))
 }
 
 function managedLarkHome(home, settings) {
