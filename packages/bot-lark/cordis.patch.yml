@@ -2,10 +2,10 @@
     - id: task-orchestrator
       name: dsh-task-orchestrator
       config:
-        stateFile: !!js "process.env.DSH_HOME ? process.env.DSH_HOME + '/im-bot/orchestrator.json' : process.env.HOME + '/.dsh/im-bot/orchestrator.json'"
+        stateFile: !!js "process.env.DSH_HOME ? process.env.DSH_HOME + '/im-bot/' + (process.env.DSH_PROFILE || 'default') + '/orchestrator.json' : process.env.HOME + '/.dsh/im-bot/' + (process.env.DSH_PROFILE || 'default') + '/orchestrator.json'"
         workspace:
           mode: per_conversation
-          root: !!js "process.env.DSH_HOME ? process.env.DSH_HOME + '/im-bot/workspaces' : process.env.HOME + '/.dsh/im-bot/workspaces'"
+          root: !!js "process.env.DSH_HOME ? process.env.DSH_HOME + '/im-bot/' + (process.env.DSH_PROFILE || 'default') + '/workspaces' : process.env.HOME + '/.dsh/im-bot/' + (process.env.DSH_PROFILE || 'default') + '/workspaces'"
         tasks:
           foregroundSeconds: 300
           progressSeconds: 1800
