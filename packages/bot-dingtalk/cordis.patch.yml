@@ -1,0 +1,9 @@
+- insert:
+    - id: bot-dingtalk
+      name: dsh-bot-dingtalk
+      config:
+        appKey: ''
+        appSecret: ''
+        robotCode: ''
+        owners: []
+        privateGroups: []

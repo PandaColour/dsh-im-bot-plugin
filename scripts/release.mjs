@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const packages = ['task-orchestrator', 'bot-lark', 'bot-wecom', 'bot-qq']
+const packages = ['task-orchestrator', 'bot-lark', 'bot-wecom', 'bot-qq', 'bot-dingtalk']
 const dist = path.join(root, 'dist')
 await fs.rm(dist, { recursive: true, force: true })
 await fs.mkdir(dist, { recursive: true })

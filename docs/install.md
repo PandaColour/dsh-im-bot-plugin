@@ -71,9 +71,9 @@ dsh plugin --profile bot-lark add file:/path/to/packages/bot-lark
 The bot package declares `dsh-task-orchestrator` as a dependency and its bundle
 patch activates both Loader rows.
 
-A profile has one orchestrator and may host multiple channel packages. The QQ
-bundle expects the orchestrator to be present already; install
-`dsh-task-orchestrator` separately for a standalone QQ profile.
+A profile has one orchestrator and may host multiple channel packages. The QQ and DingTalk
+bundles expect the orchestrator to be present already; install
+`dsh-task-orchestrator` separately for a standalone profile.
 
 ## 3. Configure
 
@@ -97,7 +97,7 @@ credential profile and home are implementation details managed by the plugin.
 ```
 
 Settings are served through the DSH Web server under `/api/im-bot/lark`,
-`/api/im-bot/wecom`, and `/api/im-bot/qq`; no extra management port is opened.
+`/api/im-bot/wecom`, `/api/im-bot/qq`, and `/api/im-bot/dingtalk`; no extra management port is opened.
 
 Each bot row has a `responseRoot`. All conversation workspaces,
 `system_prompt.md`, and `base-env/` live below it. `base-env/` is copied into
@@ -138,6 +138,8 @@ Verify:
 - `/schedule <seconds> <instruction>` writes a workspace `scheduled.json`; the Host launches a headless DSH process when due.
 
 QQ uses the official WebSocket gateway: install `packages/bot-qq` and ensure one task-orchestrator is active in the profile; set App ID / App Secret and owner openids in **Settings → QQ 机器人**. No public callback URL is needed.
+
+DingTalk uses Stream mode: install `packages/bot-dingtalk`, set AppKey / AppSecret / robotCode and owner staffIds in **Settings → 钉钉机器人**. No public callback URL is needed.
 
 The orchestrator exposes `branch_fork`, `branch_status`, and `branch_cancel` to agents when the DSH tools service is loaded.
 

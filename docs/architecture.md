@@ -4,7 +4,7 @@
 
 
 ```text
-Lark / WeCom / QQ
+Lark / WeCom / QQ / DingTalk
      │
      ▼
 dsh-bot-<channel>          channel adapter + DSH Web settings surface

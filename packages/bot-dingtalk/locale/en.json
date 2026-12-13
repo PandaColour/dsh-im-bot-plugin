@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DingTalk bot",
+    "description": "Connects DingTalk Stream bot private and group messages to DeepSeek Harness.",
+    "detail": "docs/DETAIL.md"
+  }
+}

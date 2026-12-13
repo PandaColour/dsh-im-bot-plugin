@@ -1,6 +1,6 @@
 # dsh-im-bot-plugin
 
-把 Lark / 飞书、企业微信、QQ 接入 **DeepSeek Harness** 的 IM 机器人插件。
+把 Lark / 飞书、企业微信、QQ、钉钉接入 **DeepSeek Harness** 的 IM 机器人插件。
 
 English | [中文](README.zh.md)
 
@@ -10,7 +10,7 @@ English | [中文](README.zh.md)
 
 > **DSH 的 IM Channel + Task Orchestrator。**
 
-- Channel 负责消息怎么进出 Lark / 飞书、企业微信、QQ；
+- Channel 负责消息怎么进出 Lark / 飞书、企业微信、QQ、钉钉；
 - Orchestrator 负责会话、任务、后台化和监控；
 - 智能由 DSH Agent 提供。
 
@@ -137,7 +137,7 @@ group:
 
 当前提供：
 
-- DSH Web 的 **设置 → Lark 机器人 / 企业微信机器人 / QQ 机器人**；
+- DSH Web 的 **设置 → Lark 机器人 / 企业微信机器人 / QQ 机器人 / 钉钉机器人**；
 - `/status`：当前会话的任务列表；
 - `/stop <job-id>`：终止当前会话的后台任务；
 - task JSON 状态文件：可由运维读取；
@@ -147,7 +147,7 @@ group:
 
 ```text
 http://127.0.0.1:3080/
-  → 设置 → Lark 机器人 / 企业微信机器人 / QQ 机器人
+  → 设置 → Lark 机器人 / 企业微信机器人 / QQ 机器人 / 钉钉机器人
 ```
 
 设置页只需要平台凭据和 Owner 标识；lark-cli 的凭据 profile 和 HOME 由插件内部管理。
@@ -168,7 +168,7 @@ owner 控制全局的方式是：
 Lark / 企业微信
       │
       ▼
-dsh-bot-lark / dsh-bot-wecom / dsh-bot-qq
+dsh-bot-lark / dsh-bot-wecom / dsh-bot-qq / dsh-bot-dingtalk
       │  IncomingMessage
       ▼
 dsh-task-orchestrator
@@ -204,6 +204,15 @@ DeepSeek Harness
 - DSH Web 设置页；
 - 当前发送支持文本，富媒体上传待补。
 
+### dsh-bot-dingtalk
+
+- 钉钉企业内部机器人 Stream 模式；
+- AppKey / AppSecret 建立 Stream；
+- 私聊和群聊 @ 消息；
+- sessionWebhook 被动回复，OpenAPI 兜底；
+- DSH Web 设置页；
+- 当前发送支持文本，富媒体上传待补。
+
 ### dsh-task-orchestrator
 
 - channel 无关；
@@ -219,7 +228,7 @@ DeepSeek Harness
 - 到点拉起独立 dsh headless；
 - Node 版 .lark_schedule_cli.js。
 
-安装 Lark / 企业微信 bot 插件会带入 orchestrator。QQ bundle 假设 profile 中已有一个 orchestrator；独立 QQ profile 需要单独安装 `dsh-task-orchestrator`。
+安装 Lark / 企业微信 bot 插件会带入 orchestrator。QQ / 钉钉 bundle 假设 profile 中已有一个 orchestrator；独立 QQ / 钉钉 profile 需要单独安装 `dsh-task-orchestrator`。
 
 ## 安装
 
@@ -227,7 +236,7 @@ DeepSeek Harness
 
 - Node.js >= 24.9
 - 可常驻的 DSH Host
-- Lark / 飞书、企业微信或 QQ 机器人应用
+- Lark / 飞书、企业微信、QQ 或钉钉机器人应用
 - lark-cli（Lark）
 - 可写的 workspace 和 state 目录
 
@@ -430,7 +439,7 @@ npm run release:prepare
 
 ## 当前边界
 
-- 需要真实 Lark / 飞书、企业微信、QQ 凭据做端到端验证；
+- 需要真实 Lark / 飞书、企业微信、QQ、钉钉凭据做端到端验证；
 - 群解散、机器人移除后的 workspace 清理仍需补齐；
 - 跨会话统一任务大盘尚未实现；
 - 设置页通过 DSH Web 同端口 API，不提供独立管理端口；

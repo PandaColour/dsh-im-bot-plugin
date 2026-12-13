@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "钉钉机器人",
+    "description": "通过钉钉 Stream 模式接入私聊和群聊，使用 DeepSeek Harness 处理消息。",
+    "detail": "docs/DETAIL.md"
+  }
+}

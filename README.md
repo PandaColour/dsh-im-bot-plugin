@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-DeepSeek Harness IM bot plugins for Lark/Feishu, WeCom, and QQ.
+DeepSeek Harness IM bot plugins for Lark/Feishu, WeCom, QQ, and DingTalk.
 
 ## First design principle
 
@@ -21,12 +21,13 @@ DeepSeek Harness IM bot plugins for Lark/Feishu, WeCom, and QQ.
 | `dsh-bot-lark` | Lark/Feishu channel, DSH Web settings, setup CLI |
 | `dsh-bot-wecom` | WeCom channel, DSH Web settings, setup CLI |
 | `dsh-bot-qq` | QQ official bot WebSocket channel, DSH Web settings |
+| `dsh-bot-dingtalk` | DingTalk Stream bot channel, DSH Web settings |
 | `dsh-task-orchestrator` | Channel-neutral session/task state machine |
 
-A Lark or WeCom bot package activates `dsh-task-orchestrator`. The QQ bundle
-expects one orchestrator to be active in the profile; a standalone QQ profile
-must install `dsh-task-orchestrator` separately. One profile has one
-orchestrator, but may host multiple channel packages.
+A Lark or WeCom bot package activates `dsh-task-orchestrator`. QQ and DingTalk
+bundles expect one orchestrator to be active in the profile; a standalone
+profile for either must install `dsh-task-orchestrator` separately. One profile
+has one orchestrator, but may host multiple channel packages.
 
 ## Current capabilities
 
@@ -34,7 +35,8 @@ Channels:
 
 - Lark/Feishu event consumer and sender, including recall/update/group events;
 - WeCom callback server with signature and AES verification, text/file/image send;
-- QQ official WebSocket gateway with access-token refresh and passive replies.
+- QQ official WebSocket gateway with access-token refresh and passive replies;
+- DingTalk Stream bot with AppKey/AppSecret authentication, private/group @ messages, and sessionWebhook replies.
 
 Orchestrator:
 
@@ -51,10 +53,10 @@ Orchestrator:
 - branch-only duration statistics and LLM classification at 10/50 branch milestones.
 
 Settings are served by the DSH Web server at `/api/im-bot/lark`,
-`/api/im-bot/wecom`, and `/api/im-bot/qq`. There is no separate management
+`/api/im-bot/wecom`, `/api/im-bot/qq`, and `/api/im-bot/dingtalk`. There is no separate management
 port.
 
-QQ currently sends text; rich-media upload is not implemented.
+QQ and DingTalk currently send text; rich-media upload is not implemented.
 
 ## Quick start
 
