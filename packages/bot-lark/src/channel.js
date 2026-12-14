@@ -275,8 +275,10 @@ export class LarkChannel extends EventEmitter {
 
   async _botOpenId() {
     const out = await this._run(['api', 'GET', '/open-apis/bot/v3/info', '--as', 'bot', '--format', 'json'])
-    const data = JSON.parse(out)
-    return String(data?.bot?.open_id || data?.data?.bot?.open_id || '')
+    const payload = JSON.parse(out)
+    if (payload?.ok === false) throw new Error(payload.error?.message || 'bot info failed')
+    // lark-cli api wraps the response: { ok, identity, data: { open_id, app_name, ... } }.
+    return String(payload?.data?.open_id || payload?.bot?.open_id || payload?.data?.bot?.open_id || '')
   }
 
   _run(args, input = '') {

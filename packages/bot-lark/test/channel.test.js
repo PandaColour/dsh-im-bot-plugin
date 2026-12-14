@@ -114,3 +114,14 @@ test('react adds the Get emoji to the triggering message', async () => {
   channel._run = async () => JSON.stringify({ ok: false, error: { message: 'no permission' } })
   await assert.rejects(channel.react('om_1'), /no permission/)
 })
+
+test('reads the bot open_id from the lark-cli api response envelope', async () => {
+  const channel = new LarkChannel({ id: 'lark' })
+  channel._run = async () => JSON.stringify({
+    ok: true, identity: 'bot',
+    data: { open_id: 'ou_bot_1', app_name: '开发机器人' },
+  })
+  assert.equal(await channel._botOpenId(), 'ou_bot_1')
+  channel._run = async () => JSON.stringify({ ok: false, error: { message: 'token limited' } })
+  await assert.rejects(channel._botOpenId(), /token limited/)
+})
