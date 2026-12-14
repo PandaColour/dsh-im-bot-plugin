@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 import { createInterface } from 'node:readline'
 
 // Only keys this lark-cli release can consume. `im.message.recalled_v1` and
@@ -45,6 +47,7 @@ export class LarkChannel extends EventEmitter {
     owners = [],
     group = {},
     env = process.env,
+    logFile = '',
   } = {}) {
     super()
     this.id = id
@@ -52,13 +55,15 @@ export class LarkChannel extends EventEmitter {
     this.profile = profile
     this.larkCliHome = larkCliHome
     this.owners = new Set(owners)
-    this.group = { privateGroups: [], ...group }
+    this.group = { privateGroups: [], replyOn: 'mention', ...group }
     this.env = { ...env }
     if (profile) this.env.LARK_CLI_PROFILE = profile
     if (larkCliHome) this.env.LARK_CLI_HOME = larkCliHome
     this.proc = new Map()
     this.stopped = true
     this.botOpenId = ''
+    this.botName = ''
+    this.logFile = logFile
     this.restartTimers = new Map()
     this.failures = new Map()
   }
@@ -68,7 +73,7 @@ export class LarkChannel extends EventEmitter {
     this.larkCli = String(larkCli || 'lark-cli')
     this.larkCliHome = String(larkCliHome || '')
     this.owners = new Set(owners)
-    this.group = { privateGroups: [], ...group }
+    this.group = { privateGroups: [], replyOn: 'mention', ...group }
     if (this.profile) this.env.LARK_CLI_PROFILE = this.profile
     else delete this.env.LARK_CLI_PROFILE
     if (this.larkCliHome) this.env.LARK_CLI_HOME = this.larkCliHome
@@ -85,33 +90,46 @@ export class LarkChannel extends EventEmitter {
 
   async start() {
     this.stopped = false
-    await this._ensureBotOpenId(true)
+    await this._ensureBotIdentity(true)
     for (const key of EVENT_KEYS) this._consume(key)
   }
 
   /**
-   * Resolve and cache the bot's open_id. Group messages are only handled when
-   * the bot is @-mentioned, and that check needs this id; a failed lookup at
-   * startup (e.g. a rate-limited token endpoint) must not silently disable
-   * every group chat forever, so callers retry on demand with a short backoff.
+   * Resolve and cache the bot's identity (open_id + display name). Group
+   * messages are only handled when the bot is mentioned, and that check can
+   * fall back to the bot's name; a failed lookup at startup (rate-limited
+   * token endpoint, transient network) must not disable group chats forever,
+   * so callers retry on demand with a short backoff.
    */
-  async _ensureBotOpenId(force = false) {
-    if (this.botOpenId && !force) return this.botOpenId
-    if (Date.now() < (this.botOpenIdRetryAt || 0)) return ''
+  async _ensureBotIdentity(force = false) {
+    if (this.botOpenId && !force) return { openId: this.botOpenId, name: this.botName }
+    if (Date.now() < (this.botOpenIdRetryAt || 0)) return null
     try {
-      const id = await this._botOpenId()
-      if (!id) {
+      const identity = await this._botIdentity()
+      if (!identity.openId) {
         this.botOpenIdRetryAt = Date.now() + 30000
-        return ''
+        return null
       }
-      this.botOpenId = id
+      this.botOpenId = identity.openId
+      this.botName = identity.name
       this.botOpenIdRetryAt = 0
-      return id
+      return identity
     } catch (error) {
       this.botOpenIdRetryAt = Date.now() + 30000
-      this.emit('log', `bot open_id lookup failed: ${error?.message || error}`)
-      return ''
+      const message = `bot identity lookup failed: ${error?.message || error}`
+      this._writeLog('identity', message)
+      this.emit('log', message)
+      return null
     }
+  }
+
+  /** Append one diagnostic line to the consumer log file, when configured. */
+  _writeLog(tag, text) {
+    if (!this.logFile) return
+    try {
+      fs.mkdirSync(path.dirname(this.logFile), { recursive: true })
+      fs.appendFileSync(this.logFile, `[${new Date().toISOString()}] [${tag}] ${String(text).replace(/\s+$/u, '')}\n`)
+    } catch {}
   }
 
   async stop() {
@@ -168,7 +186,13 @@ export class LarkChannel extends EventEmitter {
       }
       Promise.resolve(this._dispatch(parsed)).catch(error => this.emit('error', error))
     })
-    proc.stderr.on('data', data => this.emit('log', String(data).trim()))
+    proc.stderr.on('data', data => {
+      for (const line of String(data).split(/\r?\n/u)) {
+        if (!line.trim()) continue
+        this._writeLog(key, line)
+        this.emit('log', line.trim())
+      }
+    })
     proc.on('exit', code => {
       if (this.proc.get(key) === proc) this.proc.delete(key)
       if (this.stopped || this.proc.has(key)) return
@@ -230,14 +254,24 @@ export class LarkChannel extends EventEmitter {
     const isGroup = chatType === 'group'
     if (isGroup) {
       const inPrivateGroup = (this.group.privateGroups || []).includes(chatId)
-      if (!inPrivateGroup) {
+      const replyOn = String(this.group.replyOn || 'mention')
+      if (!inPrivateGroup && replyOn !== 'all') {
         const mentions = message?.mentions || event?.mentions || []
-        const isMentioned = id => Boolean(id) && mentions.some(item => String(item?.id?.open_id || item?.id || '') === id)
-        let mentioned = isMentioned(this.botOpenId)
-        if (!mentioned && !this.botOpenId) {
-          mentioned = isMentioned(await this._ensureBotOpenId())
+        const byId = id => Boolean(id) && mentions.some(item => String(item?.id?.open_id || item?.id || '') === id)
+        const byName = name => Boolean(name) && mentions.some(item => String(item?.name || '') === name)
+        let mentioned = byId(this.botOpenId) || byName(this.botName)
+        if (!mentioned) {
+          const identity = await this._ensureBotIdentity()
+          if (identity) mentioned = byId(identity.openId) || byName(identity.name)
         }
-        if (!mentioned) return
+        if (!mentioned && this.botName) {
+          const rawContent = message?.content?.text ?? message?.content ?? event?.content
+          mentioned = parseContent(rawContent).includes('@' + this.botName)
+        }
+        if (!mentioned) {
+          this._writeLog('mention-skip', `chat=${chatId} botId=${this.botOpenId || '-'} botName=${this.botName || '-'} mentions=${JSON.stringify(mentions).slice(0, 300)}`)
+          return
+        }
       }
     }
     const messageType = String(message?.message_type || event?.message_type || 'text')
@@ -273,12 +307,16 @@ export class LarkChannel extends EventEmitter {
     return true
   }
 
-  async _botOpenId() {
+  async _botIdentity() {
     const out = await this._run(['api', 'GET', '/open-apis/bot/v3/info', '--as', 'bot', '--format', 'json'])
     const payload = JSON.parse(out)
     if (payload?.ok === false) throw new Error(payload.error?.message || 'bot info failed')
     // lark-cli api wraps the response: { ok, identity, data: { open_id, app_name, ... } }.
-    return String(payload?.data?.open_id || payload?.bot?.open_id || payload?.data?.bot?.open_id || '')
+    const data = payload?.data ?? {}
+    return {
+      openId: String(data.open_id || payload?.bot?.open_id || payload?.data?.bot?.open_id || ''),
+      name: String(data.app_name || data.name || ''),
+    }
   }
 
   _run(args, input = '') {

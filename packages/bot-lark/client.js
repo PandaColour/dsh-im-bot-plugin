@@ -47,6 +47,7 @@ window.__ModuleLoader__.load({
       ['appSecret', 'App Secret（只写，不保存到磁盘）', 'password'],
       ['ownerNames', 'Owner Lark/飞书 姓名（逗号分隔）', 'textarea'],
       ['privateGroups', '私聊式群 chat_id（逗号分隔）', 'textarea'],
+      ['groupReplyOn', '群聊响应方式', 'reply-mode'],
     ]
     function valueOf(value) { return Array.isArray(value) ? value.join(', ') : (value ?? '') }
     function Page() {
@@ -121,6 +122,11 @@ window.__ModuleLoader__.load({
             h('span', null, label),
             type === 'textarea'
               ? h('textarea', { rows: 3, value: valueOf(config[key]), onChange: e => set(key, e.target.value) })
+              : type === 'reply-mode'
+                ? h('select', { value: valueOf(config[key]) || 'mention', onChange: e => set(key, e.target.value) },
+                  h('option', { value: 'mention' }, '仅 @ 机器人时回复（mention）'),
+                  h('option', { value: 'all' }, '群内每条消息都回复（all）'),
+                )
               : type === 'select'
                 ? h('select', { value: valueOf(config[key]) || 'lark', onChange: e => set(key, e.target.value) },
                   h('option', { value: 'lark' }, 'Lark 国际版'),

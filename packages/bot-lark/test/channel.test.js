@@ -84,7 +84,7 @@ test('event consumers keep their stdin pipe open so they stay listening', { skip
 
 test('group mentions resolve the bot identity lazily after a failed startup lookup', async () => {
   const channel = new LarkChannel({ id: 'lark', owners: [] })
-  channel._botOpenId = async () => 'bot_9'
+  channel._botIdentity = async () => ({ openId: 'bot_9', name: '开发机器人' })
   const seen = []
   channel.on('message', message => seen.push(message))
   await channel._dispatch({
@@ -115,13 +115,75 @@ test('react adds the Get emoji to the triggering message', async () => {
   await assert.rejects(channel.react('om_1'), /no permission/)
 })
 
-test('reads the bot open_id from the lark-cli api response envelope', async () => {
+test('reads identity from the lark-cli api response envelope', async () => {
   const channel = new LarkChannel({ id: 'lark' })
   channel._run = async () => JSON.stringify({
     ok: true, identity: 'bot',
     data: { open_id: 'ou_bot_1', app_name: '开发机器人' },
   })
-  assert.equal(await channel._botOpenId(), 'ou_bot_1')
+  assert.deepEqual(await channel._botIdentity(), { openId: 'ou_bot_1', name: '开发机器人' })
   channel._run = async () => JSON.stringify({ ok: false, error: { message: 'token limited' } })
-  await assert.rejects(channel._botOpenId(), /token limited/)
+  await assert.rejects(channel._botIdentity(), /token limited/)
+})
+
+test('group replies fall back to the bot name and to @name in the text', async () => {
+  const mentionByName = async (mentions, content) => {
+    const channel = new LarkChannel({ id: 'lark' })
+    channel.botName = '开发机器人'
+    const seen = []
+    channel.on('message', message => seen.push(message))
+    await channel._dispatch({
+      type: 'im.message.receive_v1',
+      event: {
+        sender: { sender_type: 'user', sender_id: { open_id: 'u1' } },
+        message: {
+          chat_id: 'oc_g', chat_type: 'group', message_id: 'om_x', message_type: 'text',
+          content: JSON.stringify({ text: content }), mentions,
+        },
+      },
+    })
+    return seen.length
+  }
+  assert.equal(await mentionByName([{ id: 'someone-else', name: '开发机器人' }], '@开发机器人 hi'), 1)
+  assert.equal(await mentionByName([], '@开发机器人 hi'), 1)
+  assert.equal(await mentionByName([{ id: 'someone-else', name: 'other' }], 'hi'), 0)
+})
+
+test('replyOn all accepts group messages without a mention', async () => {
+  const channel = new LarkChannel({ id: 'lark', group: { replyOn: 'all' } })
+  const seen = []
+  channel.on('message', message => seen.push(message))
+  await channel._dispatch({
+    type: 'im.message.receive_v1',
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'u1' } },
+      message: {
+        chat_id: 'oc_g', chat_type: 'group', message_id: 'om_all', message_type: 'text',
+        content: JSON.stringify({ text: 'no mention here' }), mentions: [],
+      },
+    },
+  })
+  assert.equal(seen.length, 1)
+})
+
+test('consumer stderr is persisted beside the log file', { skip: process.platform === 'win32' }, async () => {
+  const { mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'lark-consumer-log-'))
+  const script = join(dir, 'lark-cli')
+  writeFileSync(script, '#!/bin/sh\necho boom >&2\necho \'{"type":"ping"}\'\ncat >/dev/null\n')
+  chmodSync(script, 0o755)
+  try {
+    const channel = new LarkChannel({ id: 'lark', larkCli: script, logFile: join(dir, 'consumer.log') })
+    channel.on('error', () => {})
+    channel.stopped = false
+    channel._consume('im.message.receive_v1')
+    await new Promise(resolve => setTimeout(resolve, 400))
+    await channel.stop()
+    const text = readFileSync(join(dir, 'consumer.log'), 'utf8')
+    assert.match(text, /\[im\.message\.receive_v1\] boom/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

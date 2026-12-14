@@ -20,6 +20,7 @@ export function apply(ctx, config = {}) {
     owners: config.owners || [],
     ownerNames: config.ownerNames || '',
     privateGroups: config.group?.privateGroups || [],
+    groupReplyOn: config.group?.replyOn || 'mention',
     enabled: config.enabled !== false,
   }
   const settings = loadSettings(settingsFile, {
@@ -33,8 +34,12 @@ export function apply(ctx, config = {}) {
     larkCliHome: managed.home,
     profile: managed.profile,
     owners: settings.owners || [],
-    group: settings.group || {},
+    group: {
+      privateGroups: Array.isArray(settings.privateGroups) ? settings.privateGroups : [],
+      replyOn: settings.groupReplyOn === 'all' ? 'all' : 'mention',
+    },
     env: process.env,
+    logFile: path.join(home, 'im-bot', 'bot-lark-consumer.log'),
   })
   const orchestrator = ctx.tasks.forChannel(channel, {
     root: settings.responseRoot,
@@ -72,6 +77,7 @@ export function apply(ctx, config = {}) {
       { key: 'appSecret', label: 'Lark App Secret (write-only)', type: 'password', secret: true },
       { key: 'ownerNames', label: 'Owner Lark/飞书 姓名 (comma separated)', type: 'textarea' },
       { key: 'privateGroups', label: 'Private-style group chat ids (comma separated)', type: 'textarea' },
+      { key: 'groupReplyOn', label: 'Group reply mode', type: 'select', options: [{ value: 'mention', label: 'mention' }, { value: 'all', label: 'all' }] },
     ],
     resolveOwner: name => resolveOwner(name, channel.larkCli, channel.larkCliHome, channel.profile),
     onSave: async next => {
@@ -100,6 +106,7 @@ export function apply(ctx, config = {}) {
         owners,
         group: {
           privateGroups: Array.isArray(privateGroups) ? privateGroups : String(privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
+          replyOn: next.groupReplyOn === 'all' ? 'all' : 'mention',
         },
       })
       if (next.enabled !== false && !channel.stopped) await channel.restart()
