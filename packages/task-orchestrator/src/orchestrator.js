@@ -145,6 +145,20 @@ export class TaskOrchestrator {
     return next
   }
 
+
+  /** Add the channel's acknowledgement reaction before the Agent starts; best effort. */
+  async _acknowledge(conversation, messageId) {
+    const emoji = this.config.ackEmoji === undefined ? 'Get' : this.config.ackEmoji
+    if (!emoji || !messageId) return
+    const react = this.channel?.react
+    if (typeof react !== 'function') return
+    try {
+      await react.call(this.channel, messageId, emoji)
+    } catch (error) {
+      this.log('warn', 'ack reaction failed', errorText(error))
+    }
+  }
+
   async _runDefault(conversation, text, messageId) {
     const key = conversationKey(conversation)
     const workspace = await this.workspaces.ensure(conversation)
@@ -158,6 +172,7 @@ export class TaskOrchestrator {
       messageId,
       command: text,
     })
+    await this._acknowledge(conversation, messageId)
     const started = this.runtime.start({
       conversation,
       workspace,

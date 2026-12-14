@@ -127,3 +127,14 @@ test('duplicate incoming message is ignored', async () => {
 test('conversation key is namespaced', () => {
   assert.equal(conversationKey({ channelId: 'lark', conversationId: 'oc_1' }), 'lark:oc_1')
 })
+
+test('adds an acknowledgement reaction before the Agent starts', async () => {
+  const { orchestrator, channel, calls } = makeOrchestrator()
+  const reacted = []
+  channel.react = async (messageId, emoji) => { reacted.push([messageId, emoji]) }
+  const pending = orchestrator.handleIncoming(message('hello', 'm-ack'))
+  await waitFor(() => calls.length === 1)
+  assert.deepEqual(reacted, [['m-ack', 'Get']])
+  calls[0].resolve({ ok: true, text: answer('hi') })
+  await pending
+})

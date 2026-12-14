@@ -171,6 +171,8 @@ owner 控制全局的方式是：
 
 ## 架构
 
+> 收到用户消息并开始处理前，Lark 通道会给这条消息点一个 **Get** 表情回应（`im reactions create`）；可在 task-orchestrator 配置里用 `ackEmoji` 改表情类型，设为空字符串关闭。需要应用具备添加表情回复的权限。
+
 > IM 机器人为每次对话创建 Agent 时使用「模型」设置中的默认 provider / model（DSH 0.3 要求显式传入）；不单独维护按会话的模型选择。
 > 新 Agent 会挂载「Agent 预设」里的默认 preset（bash / fs / web / skill 等工具都由 preset 提供），已记录的会话沿用其日志里的 preset。
 

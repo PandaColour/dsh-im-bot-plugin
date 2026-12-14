@@ -101,3 +101,16 @@ test('group mentions resolve the bot identity lazily after a failed startup look
   assert.equal(seen.length, 1)
   assert.equal(channel.botOpenId, 'bot_9')
 })
+
+test('react adds the Get emoji to the triggering message', async () => {
+  const channel = new LarkChannel({ id: 'lark' })
+  const calls = []
+  channel._run = async args => { calls.push(args); return JSON.stringify({ ok: true }) }
+  assert.equal(await channel.react('om_1'), true)
+  assert.deepEqual(calls[0], [
+    'im', 'reactions', 'create', '--message-id', 'om_1',
+    '--data', JSON.stringify({ reaction_type: { emoji_type: 'Get' } }), '--as', 'bot',
+  ])
+  channel._run = async () => JSON.stringify({ ok: false, error: { message: 'no permission' } })
+  await assert.rejects(channel.react('om_1'), /no permission/)
+})

@@ -256,6 +256,23 @@ export class LarkChannel extends EventEmitter {
     })
   }
 
+  /**
+   * Add an emoji reaction to a received message. Used as an acknowledgement
+   * before the Agent starts on a task ("Get" by default, like the Python bot).
+   * @param messageId - the platform message id to react to.
+   * @param emoji - the Feishu emoji_type string.
+   * @returns whether the reaction was accepted.
+   */
+  async react(messageId, emoji = 'Get') {
+    if (!messageId || !emoji) return false
+    const body = JSON.stringify({ reaction_type: { emoji_type: String(emoji) } })
+    const out = await this._run(['im', 'reactions', 'create', '--message-id', String(messageId), '--data', body, '--as', 'bot'])
+    let parsed
+    try { parsed = JSON.parse(out) } catch { parsed = undefined }
+    if (parsed && parsed.ok === false) throw new Error(parsed.error?.message || 'reaction failed')
+    return true
+  }
+
   async _botOpenId() {
     const out = await this._run(['api', 'GET', '/open-apis/bot/v3/info', '--as', 'bot', '--format', 'json'])
     const data = JSON.parse(out)
