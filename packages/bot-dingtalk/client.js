@@ -3,6 +3,11 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    async function readJson(response) {
+      const text = await response.text()
+      if (!text) throw new Error(`HTTP ${response.status}`)
+      try { return JSON.parse(text) } catch { throw new Error(text.slice(0, 200)) }
+    }
     const ADMIN = '/api/im-bot/dingtalk'
     const CSS = `
       .dingtalk-settings .state { display: flex; align-items: center; gap: 10px; margin: 14px 0 18px; font-size: 14px; }
@@ -53,7 +58,7 @@ window.__ModuleLoader__.load({
         const action = state?.enabled === false ? 'start' : 'stop'
         try {
           const response = await fetch(`${ADMIN}/${action}`, { method: 'POST' })
-          const data = await response.json()
+          const data = await readJson(response)
           if (!response.ok || !data.ok) throw new Error(data.error || '操作失败')
           setState(data)
           setSaved(action === 'stop' ? '已关闭。' : '已启动。')
@@ -78,7 +83,7 @@ window.__ModuleLoader__.load({
         }
         try {
           const response = await fetch(`${ADMIN}/config`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
-          const data = await response.json()
+          const data = await readJson(response)
           if (!response.ok || !data.ok) throw new Error(data.error || '保存失败')
           setConfig({ ...data.config, appSecret: '' })
           setSaved('已保存，钉钉 Stream channel 正在重载。')

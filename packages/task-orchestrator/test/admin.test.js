@@ -90,8 +90,13 @@ test('saving configuration never flips the switch', async () => {
 test('start and stop report an unavailable lifecycle', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
   const admin = new AdminServer({ file: path.join(dir, 'settings.json'), defaults: {} })
-  await assert.rejects(admin._handle(request('POST', '/api/stop'), response()), /channel stop is unavailable/)
-  await assert.rejects(admin._handle(request('POST', '/api/start'), response()), /channel start is unavailable/)
+  const stop = response()
+  await admin._handle(request('POST', '/api/stop'), stop)
+  assert.equal(stop.status, 500)
+  assert.match(JSON.parse(stop.body).error, /channel stop is unavailable/)
+  const start = response()
+  await admin._handle(request('POST', '/api/start'), start)
+  assert.match(JSON.parse(start.body).error, /channel start is unavailable/)
 })
 
 test('registers the state and switch routes beside config', async () => {
@@ -106,4 +111,54 @@ test('registers the state and switch routes beside config', async () => {
     '/api/config', '/api/resolve-owner', '/api/start', '/api/state', '/api/stop',
   ])
   dispose()
+})
+
+test('unchanged owner names never touch the platform', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
+  const file = path.join(dir, 'settings.json')
+  let lookups = 0
+  const admin = new AdminServer({
+    file,
+    defaults: { appId: 'x', ownerNames: ['Alice'], owners: ['ou_1'] },
+    fields: [],
+    resolveOwner: async () => { lookups += 1; throw new Error('need_user_authorization') },
+  })
+  const post = response()
+  await admin._handle(request('POST', '/api/config', JSON.stringify({ appId: 'y', ownerNames: ['Alice'], owners: [] })), post)
+  const body = JSON.parse(post.body)
+  assert.equal(post.status, 200)
+  assert.equal(body.ok, true)
+  assert.equal(lookups, 0)
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).owners, ['ou_1'])
+})
+
+test('changed owner names re-resolve and report a readable failure', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
+  const file = path.join(dir, 'settings.json')
+  const admin = new AdminServer({
+    file,
+    defaults: { ownerNames: ['Alice'], owners: ['ou_1'] },
+    fields: [],
+    resolveOwner: async () => { throw new Error('need_user_authorization') },
+  })
+  const post = response()
+  await admin._handle(request('POST', '/api/config', JSON.stringify({ ownerNames: ['Bob'] })), post)
+  const body = JSON.parse(post.body)
+  assert.equal(post.status, 500)
+  assert.equal(body.ok, false)
+  assert.match(body.error, /无法解析 owner "Bob"/)
+  assert.match(body.error, /need_user_authorization/)
+})
+
+test('a failing save still answers JSON, never an empty body', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
+  const admin = new AdminServer({
+    file: path.join(dir, 'settings.json'),
+    defaults: {},
+    onSave: async () => { throw new Error('restart blew up') },
+  })
+  const post = response()
+  await admin._handle(request('POST', '/api/config', JSON.stringify({ appId: 'z' })), post)
+  assert.equal(post.status, 500)
+  assert.deepEqual(JSON.parse(post.body), { ok: false, error: 'restart blew up' })
 })

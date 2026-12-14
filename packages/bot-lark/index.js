@@ -147,6 +147,9 @@ async function resolveOwner(name, larkCli, larkCliHome, profile) {
     out = await runLark(larkCli || 'lark-cli', args, { larkCliHome: fallbackHome, profile: '' })
   }
   const data = JSON.parse(out)
+  if (data?.ok === false) {
+    throw new Error(`lark-cli ${data.error?.type || 'error'}: ${data.error?.message || 'owner lookup failed'}`)
+  }
   const user = data?.data?.users?.[0]
   if (!user?.open_id) throw new Error(`未找到用户：${name}`)
   return { openId: user.open_id, name: user.localized_name || String(name) }

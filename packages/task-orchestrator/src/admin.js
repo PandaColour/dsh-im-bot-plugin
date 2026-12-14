@@ -5,6 +5,15 @@ function readJson(file, fallback) {
   try { return { ...fallback, ...JSON.parse(fs.readFileSync(file, 'utf8')) } } catch { return fallback }
 }
 
+function nameList(value) {
+  return (Array.isArray(value) ? value : String(value ?? '').split(','))
+    .map(item => String(item).trim()).filter(Boolean)
+}
+
+function sameList(left, right) {
+  return left.length === right.length && left.every((item, index) => item === right[index])
+}
+
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
@@ -38,7 +47,22 @@ export class AdminServer {
     return { enabled: this.settings.enabled !== false, running }
   }
 
+  // Every outcome becomes one JSON body: a thrown handler used to leave the
+  // browser with an empty 500 and an opaque "Unexpected end of JSON input".
   async _handle(req, res) {
+    try {
+      await this._dispatch(req, res)
+    } catch (error) {
+      if (res.headersSent) {
+        try { res.end() } catch {}
+        return
+      }
+      res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) }))
+    }
+  }
+
+  async _dispatch(req, res) {
     res.setHeader('access-control-allow-origin', '*')
     res.setHeader('access-control-allow-headers', 'content-type')
     res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS')
@@ -86,14 +110,22 @@ export class AdminServer {
       // The switch is owned by the start/stop routes; a config save must not flip it.
       const { enabled: _enabled, ...rest } = incoming
       const next = { ...this.settings, ...rest }
-      if (this.resolveOwner && next.ownerNames) {
-        const names = (Array.isArray(next.ownerNames) ? next.ownerNames : String(next.ownerNames).split(','))
-          .map(item => String(item).trim()).filter(Boolean)
-        if (names.length) {
-          const resolved = []
-          for (const name of names) resolved.push((await this.resolveOwner(name)).openId)
-          next.owners = resolved
+      const currentNames = nameList(this.settings.ownerNames)
+      const nextNames = nameList(next.ownerNames)
+      if (this.resolveOwner && nextNames.length > 0 && !sameList(nextNames, currentNames)) {
+        const resolved = []
+        for (const name of nextNames) {
+          try {
+            resolved.push((await this.resolveOwner(name)).openId)
+          } catch (error) {
+            throw new Error(`无法解析 owner ${JSON.stringify(name)}：${error instanceof Error ? error.message : String(error)}`)
+          }
         }
+        next.owners = resolved
+      } else if (this.resolveOwner) {
+        // Unchanged names keep their stored ids: saving must not depend on a
+        // live platform lookup, which can be unavailable for hours.
+        next.owners = nextNames.length === 0 ? [] : this.settings.owners
       }
       const persisted = { ...next }
       for (const key of secretKeys) delete persisted[key]
