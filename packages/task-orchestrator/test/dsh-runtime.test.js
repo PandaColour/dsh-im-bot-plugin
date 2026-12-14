@@ -48,3 +48,15 @@ test('fresh task always creates a new session', async () => {
   })
   assert.notEqual(started.sessionId, 'existing')
 })
+
+test('new and resumed agents inherit the profile default model selection', async () => {
+  const ctx = fakeCtx()
+  ctx.get = name => name === 'agentDefaultModel'
+    ? { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }) }
+    : undefined
+  const runtime = new DshAgentRuntime(ctx)
+  await runtime.start({ workspace: '/tmp/workspace', text: 'hello', fresh: false })
+  assert.deepEqual(ctx.agents.created.agentOptions, {
+    provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high',
+  })
+})

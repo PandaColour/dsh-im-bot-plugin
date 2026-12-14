@@ -91,6 +91,22 @@ async function loadBuildForkSeed() {
   throw new Error('buildForkSeed is unavailable')
 }
 
+/**
+ * DSH 0.3 requires every new/resumed Agent to name a provider and model.
+ * The IM bot has no per-conversation model UI, so it uses the profile's
+ * default selection (the same one the Web/headless agents start from).
+ */
+function defaultAgentOptions(ctx) {
+  let selection
+  try { selection = ctx.get?.('agentDefaultModel')?.currentSelection?.() } catch { selection = undefined }
+  if (!selection?.provider || !selection?.model) return undefined
+  return {
+    provider: selection.provider,
+    model: selection.model,
+    ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+  }
+}
+
 function userMessage(text) {
   return {
     id: randomUUID(),
@@ -129,12 +145,14 @@ export class DshAgentRuntime {
       if (!fresh && sessionId) {
         handle = await this.ctx.agents.resume({
           resumeSessionId: id,
+          agentOptions: defaultAgentOptions(this.ctx),
           setup: agentCtx => installImPrompt(agentCtx),
         })
       } else {
         handle = await this.ctx.agents.create({
           sessionId: id,
           meta: { cwd: workspace },
+          agentOptions: defaultAgentOptions(this.ctx),
           setup: agentCtx => installImPrompt(agentCtx),
         })
       }
@@ -167,6 +185,7 @@ export class DshAgentRuntime {
       seed,
       inheritedEventCount: boundary + 1,
       meta: { cwd: workspace || source.header?.cwd, isSeeded: true },
+      agentOptions: defaultAgentOptions(this.ctx),
       setup: agentCtx => installImPrompt(agentCtx),
     })
     this.handles.set(childId, handle)
