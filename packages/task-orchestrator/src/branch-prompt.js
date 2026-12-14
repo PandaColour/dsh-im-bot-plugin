@@ -3,10 +3,11 @@ export const BRANCH_SECTION = `## 长任务分支
 - fork 只把下一轮对话切到新分支；\`branch_fork\` 返回后立即继续当前任务，不等待 branch 任务完成。
 - 当前任务的最终结果仍在本会话照常回复；branch 的进度和结果由框架处理。
 - 同一轮只调用一次。
-- 返回 activated=false 表示本轮暂不切分支，继续当前任务即可。
+- 返回 activated=false 或 ok=false 表示本轮未切分支，继续当前任务即可。
 - 返回里的 message 只是状态说明；延迟提示由框架主动发送，不要把它再放进 reply_text，也不要自己重发。
 - 用户要求停止当前 branch 任务时使用 \`branch_cancel\`。
 - 用户问任务状态时使用 \`branch_status\`。
 - 没有提前 fork 时，框架会在跑满 5 分钟后自动 fork；不需要等待或重复调用。
+- 首轮没有已完成 turn 时，框架会清空 active session 并发送“任务转后台处理”；下一条用户消息会自然新建 B。
 - 开跑前先看工作目录下的 \`任务耗时参考.md\`（若存在；本会话统计 branch，滚动最近 50 次）。
 - 预计超过 5 分钟，或明显超过文件里的 p90：直接调用 \`branch_fork\`。`

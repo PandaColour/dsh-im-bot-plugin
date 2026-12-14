@@ -154,6 +154,10 @@ default A
   │     → create B from A's last completed turn
   │     → conversation binding points at B
   │     → A continues and sends its result
+  ├── first turn has no completed turn
+  │     → clear the active session binding
+  │     → send "任务转后台处理"
+  │     → next user message creates B
   └── fork unavailable/limit → A stays foreground and sends a delay notice
 ```
 

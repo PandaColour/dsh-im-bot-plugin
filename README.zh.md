@@ -359,6 +359,13 @@ A 继续执行当前任务
 B 承接下一轮用户消息
 5 分钟到自动 fork
 每个会话最多 5 个 active branch
+首轮没有 completed turn 时：清空 active session，下一条消息自然新建 B
+```
+
+首轮 fallback 会向用户发送：
+
+```text
+任务转后台处理（Job ID: ...）
 ```
 
 每次 branch 完成会刷新会话目录下的：

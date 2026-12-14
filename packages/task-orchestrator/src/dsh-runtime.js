@@ -147,6 +147,12 @@ export class DshAgentRuntime {
     return this.handles.get(String(sessionId || ''))?.agent?.session || null
   }
 
+  hasCompletedTurn(sessionId) {
+    const source = this.getSession(sessionId)
+    if (!source) return false
+    return source.snapshotEvents().some(event => event?.type === 'turn/end')
+  }
+
   async forkSession({ sourceSessionId, workspace }) {
     const source = this.getSession(sourceSessionId)
     if (!source) throw new Error('source session is not live')

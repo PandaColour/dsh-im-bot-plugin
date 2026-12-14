@@ -271,12 +271,49 @@ export class TaskOrchestrator {
       .catch(error => this.log('warn', 'delay notice failed', errorText(error)))
   }
 
+  async _notifyBackground(task) {
+    if (task._backgroundNotified) return
+    task._backgroundNotified = true
+    await this.channel.send(task.conversation, {
+      text: `任务转后台处理（Job ID: ${task.id}）`,
+    }).catch(error => this.log('warn', 'background notice failed', errorText(error)))
+  }
+
+  async _activateNewSession(task, { alias = '', trigger = 'agent' } = {}) {
+    const binding = this.store.getConversation(task.conversationKey) || {}
+    this.store.setConversation(task.conversationKey, {
+      ...binding,
+      sessionId: '',
+      forkedFrom: '',
+      forkJobId: task.id,
+      forkTrigger: trigger,
+      forkMode: 'new_session',
+    })
+    this._save(task, {
+      runtimeType: TASK_TYPES.BRANCH,
+      status: TASK_STATUS.BACKGROUND,
+      forkedSessionId: '',
+      forkMode: 'new_session',
+      forkTrigger: trigger,
+      alias: alias || task.alias,
+    })
+    const timeout = task._timeoutTimer
+    if (timeout) {
+      clearTimeout(timeout)
+      this.timers.delete(timeout)
+      task._timeoutTimer = null
+    }
+    await this._notifyBackground(task)
+    this._startProgress(task)
+    return { ok: true, activated: true, fallback: 'new_session', jobId: task.id, trigger }
+  }
+
   async _forkTask(task, { alias = '', trigger = 'agent' } = {}) {
     return this._withTaskLock(task.id, async () => {
       // Re-read under the lock: the timeout path and agent tool can race.
       const current = this.tasks.get(task.id) || this.store.getTask(task.id) || task
-      if (current.forkedSessionId) {
-        return { ok: true, activated: true, already: true, jobId: current.id, forkedSessionId: current.forkedSessionId, trigger: current.forkTrigger }
+      if (current.forkedSessionId || current.forkMode === 'new_session') {
+        return { ok: true, activated: true, already: true, fallback: current.forkMode || '', jobId: current.id, forkedSessionId: current.forkedSessionId || '', trigger: current.forkTrigger }
       }
       if (current.runtimeType !== TASK_TYPES.DEFAULT) {
         return { ok: false, activated: false, reason: 'not_default', jobId: current.id, message: '当前任务已经不在前台' }
@@ -292,8 +329,8 @@ export class TaskOrchestrator {
         // Re-check under both locks; another task in this conversation may have
         // consumed the last branch slot while this task waited.
         const latest = this.tasks.get(task.id) || this.store.getTask(task.id) || current
-        if (latest.forkedSessionId) {
-          return { ok: true, activated: true, already: true, jobId: latest.id, forkedSessionId: latest.forkedSessionId, trigger: latest.forkTrigger }
+        if (latest.forkedSessionId || latest.forkMode === 'new_session') {
+          return { ok: true, activated: true, already: true, fallback: latest.forkMode || '', jobId: latest.id, forkedSessionId: latest.forkedSessionId || '', trigger: latest.forkTrigger }
         }
         if (latest.runtimeType !== TASK_TYPES.DEFAULT) {
           return { ok: false, activated: false, reason: 'not_default', jobId: latest.id, message: '当前任务已经不在前台' }
@@ -305,6 +342,11 @@ export class TaskOrchestrator {
           await this._notifyDelay(latest)
           return { ok: true, activated: false, reason: 'branch_limit', jobId: latest.id, message: '长时间任务，响应将延迟...' }
         }
+        // First turn has no completed turn to fork from. Clear the active
+        // binding and let the next user message create B naturally.
+        if (!latest.sessionId || (this.runtime.hasCompletedTurn && !this.runtime.hasCompletedTurn(latest.sessionId))) {
+          return this._activateNewSession(latest, { alias, trigger })
+        }
         let child = ''
         try {
           child = await this.branch.fork({
@@ -313,9 +355,13 @@ export class TaskOrchestrator {
             cwd: latest.workspace,
           })
         } catch (error) {
+          await this._notifyDelay(latest)
           return { ok: false, activated: false, reason: 'fork_failed', jobId: latest.id, message: `fork 失败：${errorText(error)}` }
         }
-        if (!child) return { ok: false, activated: false, reason: 'fork_failed', jobId: latest.id, message: 'fork 没有返回子 session' }
+        if (!child) {
+          await this._notifyDelay(latest)
+          return { ok: false, activated: false, reason: 'fork_failed', jobId: latest.id, message: 'fork 没有返回子 session' }
+        }
         const binding = this.store.getConversation(latest.conversationKey) || {}
         this.store.setConversation(latest.conversationKey, {
           ...binding,
@@ -409,6 +455,10 @@ export class TaskOrchestrator {
   }
 
   async _finish(task, result) {
+    return this._withTaskLock(task.id, () => this._finishUnlocked(task, result))
+  }
+
+  async _finishUnlocked(task, result) {
     if (task.status === TASK_STATUS.CANCELED || task.status === TASK_STATUS.DONE) return task
     this._clearTaskTimers(task.id)
     if (!result?.ok) {

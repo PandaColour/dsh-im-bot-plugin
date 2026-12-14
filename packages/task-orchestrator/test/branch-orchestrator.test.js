@@ -126,3 +126,40 @@ test('concurrent agent fork and timeout use one lock and create only one child',
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
   await pending
 })
+
+test('first turn without a completed turn clears the binding and creates B next message', async () => {
+  const channel = { id: 'test', sent: [], async send(_c, payload) { this.sent.push(payload) } }
+  const calls = []
+  let forks = 0
+  const runtime = {
+    start(input) {
+      const d = deferred(); calls.push({ input, ...d })
+      return Promise.resolve({ sessionId: 'session-A', result: d.promise, cancel() {} })
+    },
+    hasCompletedTurn() { return false },
+    getSession() { return {} },
+    async cancel() {},
+  }
+  const branch = { available: true, async fork() { forks += 1; return 'should-not-be-used' } }
+  const store = new MemoryStore()
+  const orchestrator = new TaskOrchestrator({
+    channel, runtime, store, branch,
+    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-first-turn', mode: 'per_conversation' }),
+    config: { foregroundSeconds: 0.01, progressSeconds: 3600 },
+  })
+  const pending = orchestrator.handleIncoming({
+    channelId: 'test', conversationId: 'chat', messageId: 'm-first', text: 'first long task',
+    senderId: 'u', principal: { id: 'u', isOwner: false },
+  })
+  await waitFor(() => calls.length === 1)
+  await new Promise(resolve => setTimeout(resolve, 30))
+  const task = orchestrator.status(store.listTasks({ conversationKey: 'test:chat' })[0].id)
+  assert.equal(task.runtimeType, 'branch')
+  assert.equal(task.forkMode, 'new_session')
+  assert.equal(task.forkedSessionId, '')
+  assert.equal(store.getConversation('test:chat').sessionId, '')
+  assert.equal(forks, 0)
+  assert.ok(channel.sent.some(item => String(item.text).includes('任务转后台处理')))
+  calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
+  await pending
+})
