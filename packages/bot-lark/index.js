@@ -20,6 +20,7 @@ export function apply(ctx, config = {}) {
     owners: config.owners || [],
     ownerNames: config.ownerNames || '',
     privateGroups: config.group?.privateGroups || [],
+    enabled: config.enabled !== false,
   }
   const settings = loadSettings(settingsFile, {
     ...defaults,
@@ -54,6 +55,15 @@ export function apply(ctx, config = {}) {
     file: settingsFile,
     defaults,
     basePath: '/api/im-bot/lark',
+    lifecycle: {
+      status: () => ({ running: channel.running }),
+      start: async () => {
+        if (!channel.running) await channel.start()
+      },
+      stop: async () => {
+        await channel.stop()
+      },
+    },
     fields: [
       { key: 'responseRoot', label: 'Response root directory', type: 'text' },
       { key: 'larkCli', label: 'lark-cli executable', type: 'text' },
@@ -92,11 +102,11 @@ export function apply(ctx, config = {}) {
           privateGroups: Array.isArray(privateGroups) ? privateGroups : String(privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
         },
       })
-      if (!channel.stopped) await channel.restart()
+      if (next.enabled !== false && !channel.stopped) await channel.restart()
     },
   })
 
-  channel.start().catch(error => console.error('[dsh-bot-lark] start failed:', error))
+  if (settings.enabled !== false) channel.start().catch(error => console.error('[dsh-bot-lark] start failed:', error))
   ctx.inject(['webServer'], webCtx => {
     webCtx.effect(() => registerAdminRoutes(webCtx.webServer, admin))
   })

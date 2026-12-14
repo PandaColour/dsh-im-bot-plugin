@@ -23,6 +23,7 @@ export function apply(ctx, config = {}) {
     port: config.port || 3001,
     path: config.path || '/wecom',
     apiBase: config.apiBase || 'https://qyapi.weixin.qq.com',
+    enabled: config.enabled !== false,
   }
   let settings = loadSettings(settingsFile, defaults)
   let channel = null
@@ -58,12 +59,23 @@ export function apply(ctx, config = {}) {
 
   channel = createChannel()
   orchestrator = channel ? ctx.tasks.forChannel(channel) : null
-  if (channel) channel.start().catch(error => console.error('[dsh-bot-wecom] start failed:', error))
+  if (channel && settings.enabled !== false) channel.start().catch(error => console.error('[dsh-bot-wecom] start failed:', error))
 
   const admin = new AdminServer({
     file: settingsFile,
     defaults,
     basePath: '/api/im-bot/wecom',
+    lifecycle: {
+      status: () => ({ running: Boolean(channel?.running) }),
+      start: async () => {
+        if (!channel) channel = createChannel()
+        if (!channel) throw new Error('请先填写企业微信凭据并保存')
+        if (!channel.running) await channel.start()
+      },
+      stop: async () => {
+        if (channel) await channel.stop()
+      },
+    },
     fields: [
       { key: 'responseRoot', label: 'Response root directory', type: 'text' },
       { key: 'corpId', label: 'Corp ID', type: 'text' },
@@ -89,7 +101,7 @@ export function apply(ctx, config = {}) {
       if (!channel && next.corpId && next.corpSecret && next.agentId && next.token && next.encodingAESKey) {
         channel = createChannel()
         orchestrator = ctx.tasks.forChannel(channel)
-        await channel.start()
+        if (next.enabled !== false) await channel.start()
       } else if (channel) {
         channel.applySettings({
           corpId: next.corpId,
@@ -102,7 +114,7 @@ export function apply(ctx, config = {}) {
           port: next.port,
           path: next.path,
         })
-        await channel.restart()
+        if (next.enabled !== false) await channel.restart()
       }
     },
   })

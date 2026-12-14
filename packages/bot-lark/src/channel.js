@@ -78,6 +78,9 @@ export class LarkChannel extends EventEmitter {
     await this.start()
   }
 
+  /** Whether the transport is currently running; the settings page shows this live. */
+  get running() { return !this.stopped }
+
   async start() {
     this.stopped = false
     this.botOpenId = await this._botOpenId().catch(() => '')

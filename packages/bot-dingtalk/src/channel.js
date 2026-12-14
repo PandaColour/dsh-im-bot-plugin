@@ -50,6 +50,9 @@ export class DingTalkChannel extends EventEmitter {
     await this.start()
   }
 
+  /** Whether the Stream client is currently connected. */
+  get running() { return this.started === true }
+
   async start() {
     if (this.started) return
     this.started = true

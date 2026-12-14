@@ -130,6 +130,8 @@ Verify:
 2. Bot added to a group and @ mentioned.
 3. A long task sends the branch notice after the foreground timeout.
 4. `/status` and `/stop <job-id>` work.
+5. In the bot's settings section, click **Stop** and confirm the channel disconnects; click
+   **Start** to bring it back. The choice persists across a DSH restart.
 
 ## 5. Commands and schedules
 

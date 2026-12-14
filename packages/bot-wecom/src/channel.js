@@ -92,6 +92,9 @@ export class WecomChannel extends EventEmitter {
     await this.start()
   }
 
+  /** Whether the callback server is listening. */
+  get running() { return Boolean(this.server) }
+
   async start() {
     if (this.server) return
     this.server = http.createServer((req, res) => {

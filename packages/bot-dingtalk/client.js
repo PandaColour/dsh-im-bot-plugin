@@ -5,6 +5,11 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const ADMIN = '/api/im-bot/dingtalk'
     const CSS = `
+      .dingtalk-settings .state { display: flex; align-items: center; gap: 10px; margin: 14px 0 18px; font-size: 14px; }
+      .dingtalk-settings .state .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-label-tertiary); }
+      .dingtalk-settings .state .dot.on { background: var(--dsw-alias-state-success-primary); }
+      .dingtalk-settings .state button { min-height: 32px; padding: 0 14px; }
+      .dingtalk-settings .state button.off { background: var(--dsw-alias-state-error-primary); }
       .dingtalk-settings { padding: 0 24px 24px; max-width: 760px; color: var(--dsw-alias-label-primary); font-family: inherit; }
       .dingtalk-settings h1 { margin: 0 0 8px; font-size: 28px; line-height: 38px; font-weight: 600; }
       .dingtalk-settings .desc { margin: 0 0 6px; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 22px; }
@@ -33,6 +38,29 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('')
       const [saved, setSaved] = React.useState('')
       const [busy, setBusy] = React.useState(false)
+      const [state, setState] = React.useState(null)
+      const [stateError, setStateError] = React.useState('')
+      const [switching, setSwitching] = React.useState(false)
+      const loadState = React.useCallback(() => {
+        fetch(`${ADMIN}/state`).then(r => r.json()).then(data => {
+          if (!data.ok) throw new Error(data.error || '读取状态失败')
+          setState(data)
+        }).catch(err => setStateError(`无法读取机器人状态：${err.message}`))
+      }, [])
+      React.useEffect(() => { loadState() }, [loadState])
+      const toggle = async () => {
+        setSaved(''); setStateError(''); setSwitching(true)
+        const action = state?.enabled === false ? 'start' : 'stop'
+        try {
+          const response = await fetch(`${ADMIN}/${action}`, { method: 'POST' })
+          const data = await response.json()
+          if (!response.ok || !data.ok) throw new Error(data.error || '操作失败')
+          setState(data)
+          setSaved(action === 'stop' ? '已关闭。' : '已启动。')
+        } catch (err) {
+          setStateError(`${action === 'stop' ? '关闭' : '启动'}失败：${err.message}`)
+        } finally { setSwitching(false) }
+      }
       React.useEffect(() => {
         fetch(`${ADMIN}/config`).then(r => r.json()).then(data => {
           if (!data.ok) throw new Error(data.error || '读取失败')
@@ -59,6 +87,12 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'dingtalk-settings' },
         h('style', null, CSS), h('h1', null, '钉钉机器人'),
         h('p', { className: 'desc' }, '通过钉钉 Stream 模式接入，不需要公网回调地址。保存后重连 Stream。'),
+        h('div', { className: 'state' },
+          h('span', { className: state?.running ? 'dot on' : 'dot' }),
+          h('span', null, stateError || (state === null ? '状态读取中…' : state.enabled === false ? '已关闭，重启后保持关闭' : state.running ? '运行中' : '未运行（检查凭据）')),
+          h('button', { type: 'button', className: state?.enabled === false ? '' : 'off', onClick: toggle, disabled: switching || state === null || Boolean(stateError) },
+            switching ? '处理中…' : state?.enabled === false ? '启动' : '关闭'),
+        ),
         h('form', { onSubmit: save },
           FIELDS.map(([key, label, type]) => h('label', { className: 'field', key },
             h('span', null, label),

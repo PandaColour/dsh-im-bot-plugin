@@ -54,7 +54,9 @@ Orchestrator:
 
 Settings are served by the DSH Web server at `/api/im-bot/lark`,
 `/api/im-bot/wecom`, `/api/im-bot/qq`, and `/api/im-bot/dingtalk`. There is no separate management
-port.
+port. Each settings section starts with a live status row and a **Stop / Start** button; stopping
+disconnects only that transport and persists `enabled: false`, so the next DSH start leaves it off
+until you start it again.
 
 QQ and DingTalk currently send text; rich-media upload is not implemented.
 

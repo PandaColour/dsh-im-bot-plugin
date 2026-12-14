@@ -18,6 +18,7 @@ export function apply(ctx, config = {}) {
     owners: config.owners || [],
     privateGroups: config.privateGroups || [],
     debug: Boolean(config.debug),
+    enabled: config.enabled !== false,
   }
   let settings = loadSettings(settingsFile, defaults)
   let channel = null
@@ -44,12 +45,23 @@ export function apply(ctx, config = {}) {
   }
 
   channel = createChannel()
-  if (channel) channel.start().catch(error => console.error('[dsh-bot-dingtalk] start failed:', error))
+  if (channel && settings.enabled !== false) channel.start().catch(error => console.error('[dsh-bot-dingtalk] start failed:', error))
 
   const admin = new AdminServer({
     file: settingsFile,
     defaults,
     basePath: '/api/im-bot/dingtalk',
+    lifecycle: {
+      status: () => ({ running: Boolean(channel?.running) }),
+      start: async () => {
+        if (!channel) channel = createChannel()
+        if (!channel) throw new Error('请先填写钉钉机器人凭据并保存')
+        if (!channel.running) await channel.start()
+      },
+      stop: async () => {
+        if (channel) await channel.stop()
+      },
+    },
     fields: [
       { key: 'responseRoot', label: 'Response root directory', type: 'text' },
       { key: 'appKey', label: 'AppKey / Client ID', type: 'text' },
@@ -65,7 +77,7 @@ export function apply(ctx, config = {}) {
       }
       if (!channel && next.appKey && next.appSecret) {
         channel = createChannel()
-        if (channel) await channel.start()
+        if (channel && next.enabled !== false) await channel.start()
       } else if (channel) {
         channel.applySettings({
           clientId: next.appKey,
@@ -74,7 +86,7 @@ export function apply(ctx, config = {}) {
           owners: Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean),
           privateGroups: Array.isArray(next.privateGroups) ? next.privateGroups : String(next.privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
         })
-        await channel.restart()
+        if (next.enabled !== false) await channel.restart()
       }
     },
   })

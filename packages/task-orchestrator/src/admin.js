@@ -18,17 +18,25 @@ export function loadSettings(file, defaults) {
 }
 
 export class AdminServer {
-  constructor({ file, defaults, fields = [], onSave, resolveOwner = null, basePath = '/api' }) {
+  constructor({ file, defaults, fields = [], onSave, resolveOwner = null, basePath = '/api', lifecycle = null }) {
     this.file = file
     this.defaults = defaults
     this.fields = fields
     this.onSave = onSave
     this.resolveOwner = resolveOwner
+    this.lifecycle = lifecycle
     this.basePath = String(basePath || '/api').replace(/\/$/, '')
     this.settings = readJson(file, defaults)
   }
 
   get config() { return { ...this.settings } }
+
+  /** The channel's persisted switch plus its live running state, never throwing. */
+  get state() {
+    let running = false
+    try { running = Boolean(this.lifecycle?.status?.()?.running) } catch { running = false }
+    return { enabled: this.settings.enabled !== false, running }
+  }
 
   async _handle(req, res) {
     res.setHeader('access-control-allow-origin', '*')
@@ -49,6 +57,22 @@ export class AdminServer {
       res.end(JSON.stringify({ ok: true, ...result }))
       return
     }
+    if (url.pathname === `${this.basePath}/state` && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, ...this.state }))
+      return
+    }
+    if ((url.pathname === `${this.basePath}/stop` || url.pathname === `${this.basePath}/start`) && req.method === 'POST') {
+      const action = url.pathname.endsWith('/start') ? 'start' : 'stop'
+      const toggle = action === 'start' ? this.lifecycle?.start : this.lifecycle?.stop
+      if (typeof toggle !== 'function') throw new Error(`channel ${action} is unavailable`)
+      await toggle()
+      this.settings = { ...this.settings, enabled: action === 'start' }
+      writeJson(this.file, this.settings)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, ...this.state }))
+      return
+    }
     if (url.pathname === `${this.basePath}/config` && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, config: this.settings }))
@@ -59,7 +83,9 @@ export class AdminServer {
       for await (const chunk of req) chunks.push(chunk)
       const incoming = JSON.parse(Buffer.concat(chunks.map(chunk => Buffer.from(chunk))).toString('utf8') || '{}')
       const secretKeys = new Set(this.fields.filter(field => field.secret).map(field => field.key))
-      const next = { ...this.settings, ...incoming }
+      // The switch is owned by the start/stop routes; a config save must not flip it.
+      const { enabled: _enabled, ...rest } = incoming
+      const next = { ...this.settings, ...rest }
       if (this.resolveOwner && next.ownerNames) {
         const names = (Array.isArray(next.ownerNames) ? next.ownerNames : String(next.ownerNames).split(','))
           .map(item => String(item).trim()).filter(Boolean)
@@ -90,7 +116,7 @@ export class AdminServer {
 export function registerAdminRoutes(webServer, admin) {
   if (!webServer?.register) return () => {}
   const disposers = []
-  for (const suffix of ['/config', '/resolve-owner']) {
+  for (const suffix of ['/config', '/resolve-owner', '/state', '/stop', '/start']) {
     disposers.push(webServer.register({
       kind: 'exact',
       path: `${admin.basePath}${suffix}`,

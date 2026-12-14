@@ -59,12 +59,21 @@ export class QQChannel extends EventEmitter {
     await this.start()
   }
 
+  /** Whether the WebSocket transport is currently running. */
+  get running() { return !this.stopped }
+
   async start() {
     if (this.ws) return
     this.stopped = false
-    await this._refreshToken()
-    this._scheduleRefresh()
-    await this._connect()
+    try {
+      await this._refreshToken()
+      this._scheduleRefresh()
+      await this._connect()
+    } catch (error) {
+      // A failed connect must not report itself as running to the settings switch.
+      this.stopped = true
+      throw error
+    }
   }
 
   async stop() {

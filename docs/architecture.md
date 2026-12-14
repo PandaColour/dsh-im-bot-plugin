@@ -25,7 +25,8 @@ Each `dsh-bot-*` package owns one transport:
 - normalize messages;
 - send text/files/cards;
 - map platform conversation ids;
-- expose a DSH Web settings surface;
+- expose a DSH Web settings surface, including a live status row and a Start/Stop switch that
+  disconnects only this transport and persists the choice in the channel's settings file;
 - expose a setup/doctor CLI.
 
 It does not own task state, 5-minute switching, or branch fork jobs.
