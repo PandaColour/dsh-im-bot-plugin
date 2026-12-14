@@ -2,10 +2,11 @@ import { EventEmitter } from 'node:events'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
+// Only keys this lark-cli release can consume. `im.message.recalled_v1` and
+// `im.message.updated_v1` are not EventKeys there (consume exits 2 with
+// "unknown EventKey"), which used to spin a respawn loop every 5 seconds.
 const EVENT_KEYS = [
   'im.message.receive_v1',
-  'im.message.recalled_v1',
-  'im.message.updated_v1',
   'im.chat.member.bot.added_v1',
   'im.chat.disbanded_v1',
   'im.chat.member.bot.deleted_v1',
@@ -59,6 +60,7 @@ export class LarkChannel extends EventEmitter {
     this.stopped = true
     this.botOpenId = ''
     this.restartTimers = new Map()
+    this.failures = new Map()
   }
 
   applySettings({ profile = this.profile, larkCli = this.larkCli, larkCliHome = this.larkCliHome, owners = [], group = {} } = {}) {
@@ -116,7 +118,7 @@ export class LarkChannel extends EventEmitter {
   }
 
   _consume(key) {
-    if (this.stopped) return
+    if (this.stopped || this.proc.has(key)) return
     const args = ['event', 'consume', key, '--as', 'bot']
     const proc = spawn(this.larkCli, args, {
       env: this.env,
@@ -128,22 +130,34 @@ export class LarkChannel extends EventEmitter {
       shell: process.platform === 'win32',
     })
     this.proc.set(key, proc)
+    this.failures.delete(key)
     proc.on('error', error => this.emit('error', error))
     const lines = createInterface({ input: proc.stdout })
     lines.on('line', line => {
       if (!line.trim()) return
+      this.failures.delete(key)
       try { this._dispatch(JSON.parse(line)) } catch (error) {
         this.emit('error', error)
       }
     })
     proc.stderr.on('data', data => this.emit('log', String(data).trim()))
-    proc.on('exit', () => {
-      this.proc.delete(key)
-      if (this.stopped) return
+    proc.on('exit', code => {
+      if (this.proc.get(key) === proc) this.proc.delete(key)
+      if (this.stopped || this.proc.has(key)) return
+      // A validation failure (unknown key) will not heal by retrying.
+      if (code === 2) {
+        this.emit('error', new Error(`lark-cli cannot consume ${key}; check the event key and app scopes`))
+        return
+      }
+      // Back off so a broken credential or a throttled token endpoint is not
+      // hammered; the delay doubles per consecutive failure up to one minute.
+      const failures = (this.failures.get(key) ?? 0) + 1
+      this.failures.set(key, failures)
+      const delay = Math.min(60000, 5000 * 2 ** Math.min(failures - 1, 4))
       const timer = setTimeout(() => {
         this.restartTimers.delete(key)
         this._consume(key)
-      }, 5000)
+      }, delay)
       timer.unref?.()
       this.restartTimers.set(key, timer)
     })
