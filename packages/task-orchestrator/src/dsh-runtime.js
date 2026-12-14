@@ -107,6 +107,28 @@ function defaultAgentOptions(ctx) {
   }
 }
 
+/**
+ * DSH 0.3 builds each Agent's tool surface from its agent preset (bash, fs,
+ * web, skills, ...). Without mounting one, the IM Agent only sees Host-level
+ * rows (worktree) and cannot do anything. Reuse the profile default preset;
+ * for an existing session reuse the preset recorded in its log.
+ */
+async function mountAgentPreset(ctx, agentCtx, presetId) {
+  const presets = ctx.get?.('agentPresets')
+  if (!presets) return undefined
+  const resolved = await presets.resolve(presetId)
+  await presets.mount(agentCtx, resolved.id)
+  return resolved.id
+}
+
+function recordedPreset(ctx, session) {
+  try { return ctx.get?.('agentPresets')?.presetForSession?.(session) ?? undefined } catch { return undefined }
+}
+
+async function resolveDefaultPreset(ctx) {
+  try { return (await ctx.get?.('agentPresets')?.resolve())?.id } catch { return undefined }
+}
+
 function userMessage(text) {
   return {
     id: randomUUID(),
@@ -146,14 +168,21 @@ export class DshAgentRuntime {
         handle = await this.ctx.agents.resume({
           resumeSessionId: id,
           agentOptions: defaultAgentOptions(this.ctx),
-          setup: agentCtx => installImPrompt(agentCtx),
+          setup: async (agentCtx, agent) => {
+            installImPrompt(agentCtx)
+            await mountAgentPreset(this.ctx, agentCtx, recordedPreset(this.ctx, agent?.session))
+          },
         })
       } else {
+        const agentPreset = await resolveDefaultPreset(this.ctx)
         handle = await this.ctx.agents.create({
           sessionId: id,
-          meta: { cwd: workspace },
+          meta: { cwd: workspace, ...(agentPreset === undefined ? {} : { agentPreset }) },
           agentOptions: defaultAgentOptions(this.ctx),
-          setup: agentCtx => installImPrompt(agentCtx),
+          setup: async agentCtx => {
+            installImPrompt(agentCtx)
+            await mountAgentPreset(this.ctx, agentCtx, agentPreset)
+          },
         })
       }
       this.handles.set(id, handle)
@@ -180,13 +209,21 @@ export class DshAgentRuntime {
     const buildForkSeed = await loadBuildForkSeed()
     const seed = buildForkSeed(events, boundary)
     const childId = randomUUID()
+    const agentPreset = recordedPreset(this.ctx, source) ?? await resolveDefaultPreset(this.ctx)
     const handle = await this.ctx.agents.create({
       sessionId: childId,
       seed,
       inheritedEventCount: boundary + 1,
-      meta: { cwd: workspace || source.header?.cwd, isSeeded: true },
+      meta: {
+        cwd: workspace || source.header?.cwd,
+        isSeeded: true,
+        ...(agentPreset === undefined ? {} : { agentPreset }),
+      },
       agentOptions: defaultAgentOptions(this.ctx),
-      setup: agentCtx => installImPrompt(agentCtx),
+      setup: async agentCtx => {
+        installImPrompt(agentCtx)
+        await mountAgentPreset(this.ctx, agentCtx, agentPreset)
+      },
     })
     this.handles.set(childId, handle)
     return childId

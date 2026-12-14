@@ -172,6 +172,7 @@ owner 控制全局的方式是：
 ## 架构
 
 > IM 机器人为每次对话创建 Agent 时使用「模型」设置中的默认 provider / model（DSH 0.3 要求显式传入）；不单独维护按会话的模型选择。
+> 新 Agent 会挂载「Agent 预设」里的默认 preset（bash / fs / web / skill 等工具都由 preset 提供），已记录的会话沿用其日志里的 preset。
 
 ```text
 Lark / 企业微信

@@ -60,3 +60,20 @@ test('new and resumed agents inherit the profile default model selection', async
     provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high',
   })
 })
+
+test('new IM agents mount the profile default preset', async () => {
+  const ctx = fakeCtx()
+  const mounted = []
+  ctx.get = name => name === 'agentPresets'
+    ? {
+        async resolve(id) { return { id: id ?? 'standard' } },
+        async mount(agentCtx, id) { mounted.push(id) },
+        presetForSession() { return null },
+      }
+    : undefined
+  const runtime = new DshAgentRuntime(ctx)
+  await runtime.start({ workspace: '/tmp/workspace', text: 'hello', fresh: true })
+  assert.equal(ctx.agents.created.meta.agentPreset, 'standard')
+  await ctx.agents.created.setup({}, { session: { id: 'session-x' } })
+  assert.deepEqual(mounted, ['standard'])
+})
