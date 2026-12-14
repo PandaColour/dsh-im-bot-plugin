@@ -85,8 +85,33 @@ export class LarkChannel extends EventEmitter {
 
   async start() {
     this.stopped = false
-    this.botOpenId = await this._botOpenId().catch(() => '')
+    await this._ensureBotOpenId(true)
     for (const key of EVENT_KEYS) this._consume(key)
+  }
+
+  /**
+   * Resolve and cache the bot's open_id. Group messages are only handled when
+   * the bot is @-mentioned, and that check needs this id; a failed lookup at
+   * startup (e.g. a rate-limited token endpoint) must not silently disable
+   * every group chat forever, so callers retry on demand with a short backoff.
+   */
+  async _ensureBotOpenId(force = false) {
+    if (this.botOpenId && !force) return this.botOpenId
+    if (Date.now() < (this.botOpenIdRetryAt || 0)) return ''
+    try {
+      const id = await this._botOpenId()
+      if (!id) {
+        this.botOpenIdRetryAt = Date.now() + 30000
+        return ''
+      }
+      this.botOpenId = id
+      this.botOpenIdRetryAt = 0
+      return id
+    } catch (error) {
+      this.botOpenIdRetryAt = Date.now() + 30000
+      this.emit('log', `bot open_id lookup failed: ${error?.message || error}`)
+      return ''
+    }
   }
 
   async stop() {
@@ -136,9 +161,12 @@ export class LarkChannel extends EventEmitter {
     lines.on('line', line => {
       if (!line.trim()) return
       this.failures.delete(key)
-      try { this._dispatch(JSON.parse(line)) } catch (error) {
+      let parsed
+      try { parsed = JSON.parse(line) } catch (error) {
         this.emit('error', error)
+        return
       }
+      Promise.resolve(this._dispatch(parsed)).catch(error => this.emit('error', error))
     })
     proc.stderr.on('data', data => this.emit('log', String(data).trim()))
     proc.on('exit', code => {
@@ -163,7 +191,7 @@ export class LarkChannel extends EventEmitter {
     })
   }
 
-  _dispatch(raw) {
+  async _dispatch(raw) {
     const event = unwrap(raw)
     const type = String(raw?.type || raw?.event_type || event?.type || '')
     if (type === 'im.message.recalled_v1') {
@@ -204,7 +232,11 @@ export class LarkChannel extends EventEmitter {
       const inPrivateGroup = (this.group.privateGroups || []).includes(chatId)
       if (!inPrivateGroup) {
         const mentions = message?.mentions || event?.mentions || []
-        const mentioned = this.botOpenId && mentions.some(item => String(item?.id?.open_id || item?.id || '') === this.botOpenId)
+        const isMentioned = id => Boolean(id) && mentions.some(item => String(item?.id?.open_id || item?.id || '') === id)
+        let mentioned = isMentioned(this.botOpenId)
+        if (!mentioned && !this.botOpenId) {
+          mentioned = isMentioned(await this._ensureBotOpenId())
+        }
         if (!mentioned) return
       }
     }

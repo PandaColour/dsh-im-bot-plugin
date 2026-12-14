@@ -81,3 +81,23 @@ test('event consumers keep their stdin pipe open so they stay listening', { skip
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('group mentions resolve the bot identity lazily after a failed startup lookup', async () => {
+  const channel = new LarkChannel({ id: 'lark', owners: [] })
+  channel._botOpenId = async () => 'bot_9'
+  const seen = []
+  channel.on('message', message => seen.push(message))
+  await channel._dispatch({
+    type: 'im.message.receive_v1',
+    event: {
+      sender: { sender_type: 'user', sender_id: { open_id: 'u1' } },
+      message: {
+        chat_id: 'oc_g', chat_type: 'group', message_id: 'om_9', message_type: 'text',
+        content: JSON.stringify({ text: '@_user_1 hi' }),
+        mentions: [{ key: '@_user_1', id: { open_id: 'bot_9' } }],
+      },
+    },
+  })
+  assert.equal(seen.length, 1)
+  assert.equal(channel.botOpenId, 'bot_9')
+})
