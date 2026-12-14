@@ -58,3 +58,26 @@ test('private-style group responds without mention', () => {
   assert.equal(seen.length, 1)
   assert.equal(seen[0].kind, 'group')
 })
+
+test('event consumers keep their stdin pipe open so they stay listening', { skip: process.platform === 'win32' }, async () => {
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'fake-lark-cli-'))
+  const script = join(dir, 'lark-cli')
+  // A consumer that behaves like `lark-cli event consume`: it exits on stdin EOF.
+  writeFileSync(script, '#!/bin/sh\necho \'{"type":"ping"}\'\ncat >/dev/null\n')
+  chmodSync(script, 0o755)
+  try {
+    const channel = new LarkChannel({ id: 'lark', larkCli: script })
+    channel.on('error', () => {})
+    channel.stopped = false
+    channel._consume('im.message.receive_v1')
+    await new Promise(resolve => setTimeout(resolve, 400))
+    assert.equal(channel.proc.size, 1, 'consumer must still be running')
+    await channel.stop()
+    assert.equal(channel.proc.size, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

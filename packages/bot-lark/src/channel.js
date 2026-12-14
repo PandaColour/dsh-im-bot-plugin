@@ -120,7 +120,11 @@ export class LarkChannel extends EventEmitter {
     const args = ['event', 'consume', key, '--as', 'bot']
     const proc = spawn(this.larkCli, args, {
       env: this.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      // lark-cli treats stdin EOF as a stop signal (it is wired for bounded
+      // AI subprocess callers). An ignored stdin is /dev/null, so every
+      // consumer exited immediately and the listener respawned in a loop.
+      // Keep the pipe open; stop() terminates the process with SIGTERM.
+      stdio: ['pipe', 'pipe', 'pipe'],
       shell: process.platform === 'win32',
     })
     this.proc.set(key, proc)
