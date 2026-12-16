@@ -6,3 +6,4 @@
         clientSecret: ''
         owners: []
         privateGroups: []
+        groupReplyOn: mention

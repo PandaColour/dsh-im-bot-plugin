@@ -319,6 +319,22 @@ export class LarkChannel extends EventEmitter {
     }
   }
 
+  /**
+   * Group chats the bot is still a member of. Used to clean up workspaces for
+   * groups that were disbanded or left while this Host was offline.
+   */
+  async listChatIds() {
+    const out = await this._run([
+      'api', 'GET', '/open-apis/im/v1/chats', '--as', 'bot',
+      '--format', 'json', '--page-all', '--page-limit', '0', '--page-size', '100',
+    ])
+    const payload = JSON.parse(out)
+    if (payload?.ok === false) throw new Error(payload.error?.message || 'chat list failed')
+    const items = payload?.data?.items
+    if (!Array.isArray(items)) throw new Error('chat list response is missing items')
+    return items.map(item => String(item?.chat_id || '')).filter(Boolean)
+  }
+
   _run(args, input = '') {
     return new Promise((resolve, reject) => {
       const proc = spawn(this.larkCli, args, {

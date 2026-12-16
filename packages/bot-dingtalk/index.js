@@ -17,6 +17,7 @@ export function apply(ctx, config = {}) {
     robotCode: config.robotCode || '',
     owners: config.owners || [],
     privateGroups: config.privateGroups || [],
+    groupReplyOn: config.group?.replyOn || config.groupReplyOn || 'mention',
     debug: Boolean(config.debug),
     enabled: config.enabled !== false,
   }
@@ -33,6 +34,7 @@ export function apply(ctx, config = {}) {
       robotCode: settings.robotCode,
       owners: settings.owners || [],
       privateGroups: settings.privateGroups || [],
+      replyOn: settings.groupReplyOn === 'all' ? 'all' : 'mention',
       debug: settings.debug,
     })
     orchestrator = ctx.tasks.forChannel(next, { root: settings.responseRoot, mode: 'per_conversation' })
@@ -69,6 +71,7 @@ export function apply(ctx, config = {}) {
       { key: 'robotCode', label: 'Robot code', type: 'text' },
       { key: 'owners', label: 'Owner DingTalk userId/staffId (comma separated)', type: 'textarea' },
       { key: 'privateGroups', label: 'Private-style group conversationId (comma separated)', type: 'textarea' },
+      { key: 'groupReplyOn', label: 'Group reply mode', type: 'select', options: [{ value: 'mention', label: 'mention' }, { value: 'all', label: 'all' }] },
     ],
     onSave: async next => {
       settings = next
@@ -85,6 +88,7 @@ export function apply(ctx, config = {}) {
           robotCode: next.robotCode,
           owners: Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean),
           privateGroups: Array.isArray(next.privateGroups) ? next.privateGroups : String(next.privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
+          replyOn: next.groupReplyOn === 'all' ? 'all' : 'mention',
         })
         if (next.enabled !== false) await channel.restart()
       }

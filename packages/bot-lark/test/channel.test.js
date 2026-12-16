@@ -166,6 +166,17 @@ test('replyOn all accepts group messages without a mention', async () => {
   assert.equal(seen.length, 1)
 })
 
+test('chat list ids are read from the api envelope', async () => {
+  const channel = new LarkChannel({ id: 'lark' })
+  const calls = []
+  channel._run = async args => {
+    calls.push(args)
+    return JSON.stringify({ ok: true, data: { items: [{ chat_id: 'oc_1' }, { chat_id: 'oc_2' }] } })
+  }
+  assert.deepEqual(await channel.listChatIds(), ['oc_1', 'oc_2'])
+  assert.ok(calls[0].includes('/open-apis/im/v1/chats'))
+})
+
 test('consumer stderr is persisted beside the log file', { skip: process.platform === 'win32' }, async () => {
   const { mkdtempSync, writeFileSync, chmodSync, readFileSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')

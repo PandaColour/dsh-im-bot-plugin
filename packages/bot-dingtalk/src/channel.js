@@ -18,6 +18,7 @@ export class DingTalkChannel extends EventEmitter {
     robotCode,
     owners = [],
     privateGroups = [],
+    replyOn = 'mention',
     debug = false,
   } = {}) {
     super()
@@ -28,6 +29,7 @@ export class DingTalkChannel extends EventEmitter {
     this.robotCode = String(robotCode || '')
     this.owners = new Set(list(owners))
     this.privateGroups = new Set(list(privateGroups))
+    this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.debug = Boolean(debug)
     this.client = null
     this.started = false
@@ -35,12 +37,13 @@ export class DingTalkChannel extends EventEmitter {
     this.tokenExpiresAt = 0
   }
 
-  applySettings({ clientId = this.clientId, clientSecret = this.clientSecret, robotCode = this.robotCode, owners = [], privateGroups = [] } = {}) {
+  applySettings({ clientId = this.clientId, clientSecret = this.clientSecret, robotCode = this.robotCode, owners = [], privateGroups = [], replyOn = this.replyOn } = {}) {
     this.clientId = String(clientId)
     this.clientSecret = String(clientSecret)
     this.robotCode = String(robotCode || '')
     this.owners = new Set(list(owners))
     this.privateGroups = new Set(list(privateGroups))
+    this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.token = ''
     this.tokenExpiresAt = 0
   }
@@ -108,7 +111,7 @@ export class DingTalkChannel extends EventEmitter {
     const text = parseContent(data)
     if (!senderId || !conversationId || !messageId || !text) return null
     const isGroup = conversationType === 2
-    if (isGroup && !this.privateGroups.has(conversationId) && data.isInAtList === false) return null
+    if (isGroup && !this.privateGroups.has(conversationId) && this.replyOn !== 'all' && data.isInAtList === false) return null
     return {
       channelId: this.id,
       conversationId,

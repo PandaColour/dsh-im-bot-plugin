@@ -7,3 +7,4 @@
         robotCode: ''
         owners: []
         privateGroups: []
+        groupReplyOn: mention

@@ -12,6 +12,10 @@ Installs the Lark channel and the shared task orchestrator.
 The task orchestrator creates a workspace per conversation under its configured
 `workspace.root` on the first message.
 
+`group.replyOn` is `mention` by default (reply only when the bot is @
+mentioned) and can be set to `all` (reply to every group message). Groups in
+`group.privateGroups` never require an @ mention.
+
 ## Commands
 
 - `/status` lists tasks for the conversation.

@@ -123,6 +123,83 @@ export class TaskOrchestrator {
     return this.cancel(task.id)
   }
 
+  /**
+   * The bot left or the group was disbanded: stop work for that conversation
+   * and remove its workspace so orphaned chat directories do not linger.
+   */
+  async handleGroupRemoved(event = {}) {
+    const channelId = String(event.channelId || this.channel?.id || '')
+    const conversationId = String(event.conversationId || event.chat_id || event.chatId || '')
+    if (!channelId || !conversationId) return null
+    let key
+    try {
+      key = conversationKey({ channelId, conversationId })
+    } catch {
+      return null
+    }
+    // Stop in-flight work immediately; otherwise cleanup would wait behind a
+    // long-running message lane in _serial.
+    await this._cancelConversationTasks(key)
+    return this._serial(key, async () => {
+      await this._cancelConversationTasks(key)
+      const binding = this.store.getConversation(key) || {}
+      const conversation = {
+        ...binding,
+        channelId,
+        conversationId,
+        kind: binding.kind || 'group',
+        principal: binding.principal || { id: '', isOwner: false },
+      }
+      let cleanup
+      try {
+        cleanup = await this.workspaces.remove(conversation)
+      } catch (error) {
+        cleanup = { removed: false, reason: 'error', error: errorText(error) }
+        this.log('warn', 'group workspace cleanup failed', errorText(error))
+      }
+      this.store.removeConversation(key)
+      return { conversationKey: key, ...cleanup }
+    })
+  }
+
+  async _cancelConversationTasks(key) {
+    const active = this.store.listTasks({ conversationKey: key })
+      .filter(task => [TASK_STATUS.QUEUED, TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(task.status))
+    for (const task of active) {
+      try {
+        if (task.sessionId) await this.runtime.cancel(task.sessionId)
+      } catch (error) {
+        this.log('warn', 'cancel task for removed group failed', errorText(error))
+      }
+      this._clearTaskTimers(task.id)
+      this._save(task, {
+        status: TASK_STATUS.CANCELED,
+        finishedAt: nowIso(this.clock),
+        error: 'group removed',
+      })
+    }
+  }
+
+  /**
+   * Reconcile stored group conversations against the platform's active group
+   * list (used when a removal event was missed while the Host was offline).
+   */
+  async reconcileGroupRemovals(activeGroupIds = []) {
+    const active = new Set([...activeGroupIds].map(id => String(id)))
+    const stale = Object.values(this.store.data?.conversations || {})
+      .filter(binding => binding?.kind === 'group'
+        && String(binding.channelId || '') === String(this.channel?.id || '')
+        && !active.has(String(binding.conversationId || '')))
+    const results = []
+    for (const binding of stale) {
+      results.push(await this.handleGroupRemoved({
+        channelId: binding.channelId,
+        conversationId: binding.conversationId,
+      }))
+    }
+    return results
+  }
+
   handleUpdated() { return null }
 
   async shutdown() {

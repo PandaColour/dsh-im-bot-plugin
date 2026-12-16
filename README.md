@@ -33,7 +33,9 @@ has one orchestrator, but may host multiple channel packages.
 
 Channels:
 
-- Lark/Feishu event consumer and sender, including recall/update/group events;
+- Lark/Feishu event consumer and sender, including recall/update/group events and
+  workspace cleanup when a group is disbanded or the bot is removed (plus startup
+  reconciliation against the bot's chat list);
 - WeCom callback server with signature and AES verification, text/file/image send;
 - QQ official WebSocket gateway with access-token refresh and passive replies;
 - DingTalk Stream bot with AppKey/AppSecret authentication, private/group @ messages, and sessionWebhook replies.
@@ -57,6 +59,12 @@ Settings are served by the DSH Web server at `/api/im-bot/lark`,
 port. Each settings section starts with a live status row and a **Stop / Start** button; stopping
 disconnects only that transport and persists `enabled: false`, so the next DSH start leaves it off
 until you start it again.
+
+Every bot's settings section has a **Group reply mode** setting: `mention` (the default,
+reply only when the bot is @ mentioned) or `all` (reply to every group message). A group listed
+in `privateGroups` is always treated as private-style and needs no mention. Platform limits still
+apply: QQ must be allowed to receive `GROUP_MESSAGE_CREATE`, DingTalk must be allowed to receive
+all group messages, and the WeCom self-built app callback only pushes @-mentioned group messages.
 
 QQ and DingTalk currently send text; rich-media upload is not implemented.
 

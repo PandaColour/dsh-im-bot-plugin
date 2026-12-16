@@ -21,3 +21,4 @@
         owners: []
         group:
             privateGroups: []
+            replyOn: mention

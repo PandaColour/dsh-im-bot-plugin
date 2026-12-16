@@ -152,7 +152,7 @@ http://127.0.0.1:3080/
 
 设置页只需要平台凭据和 Owner 标识；lark-cli 的凭据 profile 和 HOME 由插件内部管理。
 
-群聊默认只在 @ 机器人时回复；设置页的「群聊响应方式」可改为 `all`（群内每条消息都回复），或把特定群 chat_id 填进 `privateGroups` 当作私聊处理。lark-cli 消费者的 stderr 会写到 `$DSH_HOME/im-bot/bot-lark-consumer.log`，机器人身份解析失败、@ 未命中、事件流退出等信息都在里面。
+Lark / 企业微信 / QQ / 钉钉四个机器人的设置页都提供「群聊响应方式」：默认 `mention` 只在 @ 机器人时回复，可改为 `all` 回复群内每条消息；也可以把特定群填进 `privateGroups` 当作私聊处理（不要求 @）。该配置按 channel 生效，不影响其他机器人或 DSH Web。各平台对群消息的投递能力不同：QQ 需要机器人权限支持 `GROUP_MESSAGE_CREATE`，钉钉需要机器人具备接收群内所有消息的权限，企业微信自建应用回调只推送 @ 机器人的群消息——平台不投递的消息，插件无法回复。lark-cli 消费者的 stderr 会写到 `$DSH_HOME/im-bot/bot-lark-consumer.log`，机器人身份解析失败、@ 未命中、事件流退出等信息都在里面。
 
 每个机器人设置页顶部有实时状态和 **关闭 / 启动** 按钮：
 
@@ -461,7 +461,7 @@ npm run release:prepare
 ## 当前边界
 
 - 需要真实 Lark / 飞书、企业微信、QQ、钉钉凭据做端到端验证；
-- 群解散、机器人移除后的 workspace 清理仍需补齐；
+- Lark 在收到群解散/机器人被移出事件后，会取消该群的活动任务并删除群 workspace；启动时还会用群列表对账，清理离线期间错过的解散事件（需要应用具备获取群列表权限 `im:chat:readonly`）。其他平台的群移除事件尚未接入，需要手动清理；
 - 跨会话统一任务大盘尚未实现；
 - 设置页通过 DSH Web 同端口 API，不提供独立管理端口；
 - 一个 profile 只有一个 orchestrator，可安装多个 channel；需要完全隔离时使用独立 profile / `DSH_HOME`。

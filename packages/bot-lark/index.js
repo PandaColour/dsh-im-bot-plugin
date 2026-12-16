@@ -20,7 +20,7 @@ export function apply(ctx, config = {}) {
     owners: config.owners || [],
     ownerNames: config.ownerNames || '',
     privateGroups: config.group?.privateGroups || [],
-    groupReplyOn: config.group?.replyOn || 'mention',
+    groupReplyOn: config.group?.replyOn || config.groupReplyOn || 'mention',
     enabled: config.enabled !== false,
   }
   const settings = loadSettings(settingsFile, {
@@ -54,7 +54,33 @@ export function apply(ctx, config = {}) {
   channel.on('recalled', event => orchestrator.handleRecall?.(event))
   channel.on('updated', event => orchestrator.handleUpdated?.(event))
   channel.on('group_added', event => console.log('[dsh-bot-lark] bot added to group:', event.chat_id || ''))
-  channel.on('group_removed', event => console.log('[dsh-bot-lark] bot removed from group:', event.chat_id || ''))
+  channel.on('group_removed', event => {
+    console.log('[dsh-bot-lark] bot removed from group:', event.chat_id || '')
+    orchestrator.handleGroupRemoved(event)
+      .then(result => {
+        if (result?.removed) console.log('[dsh-bot-lark] removed group workspace:', result.path)
+        else if (result) console.warn('[dsh-bot-lark] group workspace kept:', result.reason, result.path || '')
+      })
+      .catch(error => console.error('[dsh-bot-lark] group workspace cleanup failed:', error))
+  })
+
+  const reconcileGroups = async () => {
+    let active
+    try {
+      active = await channel.listChatIds()
+    } catch (error) {
+      console.warn('[dsh-bot-lark] group workspace cleanup skipped:', error?.message || error)
+      return
+    }
+    try {
+      const results = await orchestrator.reconcileGroupRemovals(active)
+      for (const result of results || []) {
+        if (result?.removed) console.log('[dsh-bot-lark] removed group workspace:', result.path)
+      }
+    } catch (error) {
+      console.error('[dsh-bot-lark] group workspace reconcile failed:', error)
+    }
+  }
 
   const admin = new AdminServer({
     file: settingsFile,
@@ -64,6 +90,7 @@ export function apply(ctx, config = {}) {
       status: () => ({ running: channel.running }),
       start: async () => {
         if (!channel.running) await channel.start()
+        await reconcileGroups()
       },
       stop: async () => {
         await channel.stop()
@@ -109,11 +136,18 @@ export function apply(ctx, config = {}) {
           replyOn: next.groupReplyOn === 'all' ? 'all' : 'mention',
         },
       })
-      if (next.enabled !== false && !channel.stopped) await channel.restart()
+      if (next.enabled !== false && !channel.stopped) {
+        await channel.restart()
+        await reconcileGroups()
+      }
     },
   })
 
-  if (settings.enabled !== false) channel.start().catch(error => console.error('[dsh-bot-lark] start failed:', error))
+  if (settings.enabled !== false) {
+    channel.start()
+      .then(() => reconcileGroups())
+      .catch(error => console.error('[dsh-bot-lark] start failed:', error))
+  }
   ctx.inject(['webServer'], webCtx => {
     webCtx.effect(() => registerAdminRoutes(webCtx.webServer, admin))
   })

@@ -47,6 +47,7 @@ export class WecomChannel extends EventEmitter {
     token,
     encodingAESKey,
     owners = [],
+    replyOn = 'mention',
     host = '0.0.0.0',
     port = 3001,
     path = '/wecom',
@@ -63,6 +64,7 @@ export class WecomChannel extends EventEmitter {
     this.token = String(token)
     this.encodingAESKey = String(encodingAESKey)
     this.owners = new Set(owners)
+    this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.host = host
     this.port = Number(port)
     this.path = path
@@ -72,13 +74,14 @@ export class WecomChannel extends EventEmitter {
     this.tokenExpiresAt = 0
   }
 
-  applySettings({ corpId = this.corpId, corpSecret = this.corpSecret, agentId = this.agentId, token = this.token, encodingAESKey = this.encodingAESKey, owners = [], host = this.host, port = this.port, path = this.path, apiBase = this.apiBase } = {}) {
+  applySettings({ corpId = this.corpId, corpSecret = this.corpSecret, agentId = this.agentId, token = this.token, encodingAESKey = this.encodingAESKey, owners = [], replyOn = this.replyOn, host = this.host, port = this.port, path = this.path, apiBase = this.apiBase } = {}) {
     this.corpId = String(corpId)
     this.corpSecret = String(corpSecret)
     this.agentId = String(agentId)
     this.token = String(token)
     this.encodingAESKey = String(encodingAESKey)
     this.owners = new Set(owners)
+    this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.host = host
     this.port = Number(port)
     this.path = path

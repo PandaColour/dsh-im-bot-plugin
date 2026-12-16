@@ -19,6 +19,7 @@ export class QQChannel extends EventEmitter {
     tokenUrl = DEFAULT_TOKEN,
     intents = GROUP_C2C_INTENT,
     privateGroups = [],
+    replyOn = 'mention',
   } = {}) {
     super()
     if (!appId || !clientSecret) throw new Error('QQChannel requires appId and clientSecret')
@@ -30,6 +31,7 @@ export class QQChannel extends EventEmitter {
     this.tokenUrl = String(tokenUrl)
     this.intents = Number(intents) || GROUP_C2C_INTENT
     this.privateGroups = new Set(list(privateGroups))
+    this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.accessToken = ''
     this.tokenExpiresAt = 0
     this.ws = null
@@ -41,12 +43,13 @@ export class QQChannel extends EventEmitter {
     this.msgSeq = new Map()
   }
 
-  applySettings({ appId = this.appId, clientSecret = this.clientSecret, owners = [], intents = this.intents, privateGroups = [], apiBase = this.apiBase, tokenUrl = this.tokenUrl } = {}) {
+  applySettings({ appId = this.appId, clientSecret = this.clientSecret, owners = [], intents = this.intents, privateGroups = [], replyOn = this.replyOn, apiBase = this.apiBase, tokenUrl = this.tokenUrl } = {}) {
     this.appId = String(appId)
     this.clientSecret = String(clientSecret)
     this.owners = new Set(list(owners))
     this.intents = Number(intents) || GROUP_C2C_INTENT
     this.privateGroups = new Set(list(privateGroups))
+    this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.accessToken = ''
     this.apiBase = String(apiBase).replace(/\/$/, '')
     this.tokenUrl = String(tokenUrl)
@@ -244,7 +247,7 @@ export class QQChannel extends EventEmitter {
       const senderId = String(data.author?.member_openid || data.author?.id || '')
       const messageId = String(data.id || '')
       if (!groupId || !senderId || !messageId) return
-      if (type === 'GROUP_MESSAGE_CREATE' && !this.privateGroups.has(groupId)) return
+      if (type === 'GROUP_MESSAGE_CREATE' && !this.privateGroups.has(groupId) && this.replyOn !== 'all') return
       this.emit('message', {
         channelId: this.id,
         conversationId: groupId,

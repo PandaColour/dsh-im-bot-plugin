@@ -16,6 +16,7 @@ export function apply(ctx, config = {}) {
     clientSecret: config.clientSecret || '',
     owners: config.owners || [],
     privateGroups: config.privateGroups || [],
+    groupReplyOn: config.group?.replyOn || config.groupReplyOn || 'mention',
     apiBase: config.apiBase || 'https://api.sgroup.qq.com',
     tokenUrl: config.tokenUrl || 'https://bots.qq.com/app/getAppAccessToken',
     enabled: config.enabled !== false,
@@ -32,6 +33,7 @@ export function apply(ctx, config = {}) {
       clientSecret: settings.clientSecret,
       owners: settings.owners || [],
       privateGroups: settings.privateGroups || [],
+      replyOn: settings.groupReplyOn === 'all' ? 'all' : 'mention',
       apiBase: settings.apiBase || defaults.apiBase,
       tokenUrl: settings.tokenUrl || defaults.tokenUrl,
     })
@@ -69,6 +71,7 @@ export function apply(ctx, config = {}) {
       { key: 'clientSecret', label: 'App Secret', type: 'password' },
       { key: 'owners', label: 'Owner QQ openid (comma separated)', type: 'textarea' },
       { key: 'privateGroups', label: 'Private-style group openid (comma separated)', type: 'textarea' },
+      { key: 'groupReplyOn', label: 'Group reply mode', type: 'select', options: [{ value: 'mention', label: 'mention' }, { value: 'all', label: 'all' }] },
       { key: 'apiBase', label: 'OpenAPI base', type: 'text' },
       { key: 'tokenUrl', label: 'Access token URL', type: 'text' },
     ],
@@ -86,6 +89,7 @@ export function apply(ctx, config = {}) {
           clientSecret: next.clientSecret,
           owners: Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean),
           privateGroups: Array.isArray(next.privateGroups) ? next.privateGroups : String(next.privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
+          replyOn: next.groupReplyOn === 'all' ? 'all' : 'mention',
         })
         if (next.enabled !== false) await channel.restart()
       }

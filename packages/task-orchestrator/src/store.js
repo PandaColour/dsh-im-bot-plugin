@@ -21,6 +21,10 @@ export class MemoryStore {
     this.data.conversations[key] = clone(value)
   }
 
+  removeConversation(key) {
+    delete this.data.conversations[key]
+  }
+
   getTask(id) {
     return clone(this.data.tasks[id] || null)
   }
@@ -78,6 +82,7 @@ export class FileStore {
 
   getConversation(key) { return clone(this.data.conversations[key] || null) }
   setConversation(key, value) { this.data.conversations[key] = clone(value); this._flush() }
+  removeConversation(key) { delete this.data.conversations[key]; this._flush() }
   getTask(id) { return clone(this.data.tasks[id] || null) }
   setTask(id, value) { this.data.tasks[id] = clone(value); this._flush() }
 

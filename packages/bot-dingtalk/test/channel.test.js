@@ -29,6 +29,33 @@ test('DingTalk group message maps to a group conversation', () => {
   assert.equal(message.metadata.dingScene, 'group')
 })
 
+test('DingTalk group reply mode mention ignores messages without an @', () => {
+  const qq = channel()
+  const message = qq._normalize({
+    msgId: 'msg-3', conversationType: 2, conversationId: 'cid-group', senderStaffId: 'staff-2',
+    text: { content: 'no mention' }, isInAtList: false,
+  })
+  assert.equal(message, null)
+})
+
+test('DingTalk group reply mode all accepts messages without an @', () => {
+  const qq = channel({ replyOn: 'all' })
+  const message = qq._normalize({
+    msgId: 'msg-4', conversationType: 2, conversationId: 'cid-group', senderStaffId: 'staff-2',
+    text: { content: 'no mention' }, isInAtList: false,
+  })
+  assert.equal(message.kind, 'group')
+})
+
+test('DingTalk private-style group accepts messages without an @', () => {
+  const qq = channel({ privateGroups: ['cid-group'] })
+  const message = qq._normalize({
+    msgId: 'msg-5', conversationType: 2, conversationId: 'cid-group', senderStaffId: 'staff-2',
+    text: { content: 'no mention' }, isInAtList: false,
+  })
+  assert.equal(message.kind, 'group')
+})
+
 test('DingTalk send uses the inbound sessionWebhook', async () => {
   const qq = channel()
   qq._token = async () => 'token'

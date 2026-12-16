@@ -33,6 +33,9 @@ im.chat.disbanded_v1
 im.chat.member.bot.deleted_v1
 ```
 
+- Group list permission (`im:chat:readonly`) so startup can reconcile workspaces for
+  groups that disappeared while the Host was offline; without it, cleanup still runs
+  from the group removal events above.
 - Published application version
 - App ID and App Secret
 - Owner open_id values

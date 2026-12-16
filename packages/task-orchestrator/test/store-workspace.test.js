@@ -61,3 +61,47 @@ test('base-env is copied for other/group, not owner', async () => {
   const owner = await manager.ensure({ channelId: 'lark', conversationId: 'ou_owner', principal: { id: 'ou_owner', isOwner: true } })
   assert.equal(fs.existsSync(path.join(owner, 'seed.txt')), false)
 })
+
+test('group workspace removal deletes the conversation directory', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-remove-'))
+  try {
+    const manager = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
+    const conversation = { channelId: 'lark', conversationId: 'oc_gone', principal: { id: 'u1', isOwner: false } }
+    const target = await manager.ensure(conversation)
+    fs.writeFileSync(path.join(target, 'note.txt'), 'x')
+    const result = await manager.remove(conversation)
+    assert.equal(result.removed, true)
+    assert.equal(fs.existsSync(target), false)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('group workspace removal refuses owner paths, shared roots and unmarked directories', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-safe-'))
+  try {
+    const owner = path.join(dir, 'owner-project')
+    fs.mkdirSync(owner)
+    const manager = new WorkspaceManager({
+      root: dir,
+      mode: 'per_conversation',
+      ownerPaths: { u1: owner },
+    })
+    const ownerResult = await manager.remove({
+      channelId: 'lark', conversationId: 'dm', principal: { id: 'u1', isOwner: true },
+    })
+    assert.equal(ownerResult.removed, false)
+    assert.equal(ownerResult.reason, 'owner_path')
+    assert.equal(fs.existsSync(owner), true)
+    const shared = new WorkspaceManager({ root: dir, mode: 'shared' })
+    assert.equal((await shared.remove({ channelId: 'lark', conversationId: 'oc_gone' })).reason, 'mode')
+    const rogue = path.join(dir, 'lark', 'oc_rogue')
+    fs.mkdirSync(rogue, { recursive: true })
+    const rogueResult = await manager.remove({ channelId: 'lark', conversationId: 'oc_rogue' })
+    assert.equal(rogueResult.removed, false)
+    assert.equal(rogueResult.reason, 'no_marker')
+    assert.equal(fs.existsSync(rogue), true)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

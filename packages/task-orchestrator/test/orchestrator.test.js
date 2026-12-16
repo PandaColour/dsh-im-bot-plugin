@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { TaskOrchestrator } from '../src/orchestrator.js'
 import { MemoryStore } from '../src/store.js'
 import { WorkspaceManager } from '../src/workspace.js'
@@ -137,4 +140,83 @@ test('adds an acknowledgement reaction before the Agent starts', async () => {
   assert.deepEqual(reacted, [['m-ack', 'Get']])
   calls[0].resolve({ ok: true, text: answer('hi') })
   await pending
+})
+
+test('group removal cancels active tasks and deletes the group workspace', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-group-remove-'))
+  try {
+    const channel = new FakeChannel()
+    channel.id = 'lark'
+    const runtime = {
+      canceled: [],
+      async cancel(id) { this.canceled.push(id) },
+    }
+    const store = new MemoryStore()
+    const workspaces = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
+    const orchestrator = new TaskOrchestrator({
+      channel, runtime, store, workspaces, config: { foregroundSeconds: 60, progressSeconds: 3600 },
+    })
+    const conversation = {
+      channelId: 'lark', conversationId: 'oc_gone', kind: 'group',
+      principal: { id: 'u1', isOwner: false },
+    }
+    const workspace = await workspaces.ensure(conversation)
+    fs.writeFileSync(path.join(workspace, 'note.txt'), 'x')
+    store.setConversation('lark:oc_gone', {
+      ...conversation, key: 'lark:oc_gone', workspace, sessionId: 's1',
+    })
+    store.setTask('t1', {
+      id: 't1', conversationKey: 'lark:oc_gone', status: 'running',
+      sessionId: 's1', runtimeType: 'default',
+    })
+    const result = await orchestrator.handleGroupRemoved({
+      channelId: 'lark', conversationId: 'oc_gone',
+    })
+    assert.equal(result.removed, true)
+    assert.equal(fs.existsSync(workspace), false)
+    assert.equal(store.getConversation('lark:oc_gone'), null)
+    assert.equal(store.getTask('t1').status, 'canceled')
+    assert.deepEqual(runtime.canceled, ['s1'])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('group reconcile removes only groups missing from the active chat list', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-group-reconcile-'))
+  try {
+    const channel = new FakeChannel()
+    channel.id = 'lark'
+    const runtime = { async cancel() {} }
+    const store = new MemoryStore()
+    const workspaces = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
+    const orchestrator = new TaskOrchestrator({
+      channel, runtime, store, workspaces, config: { foregroundSeconds: 60, progressSeconds: 3600 },
+    })
+    const keep = {
+      channelId: 'lark', conversationId: 'oc_keep', kind: 'group',
+      principal: { id: 'u1', isOwner: false },
+    }
+    const gone = {
+      channelId: 'lark', conversationId: 'oc_gone', kind: 'group',
+      principal: { id: 'u1', isOwner: false },
+    }
+    const keepWorkspace = await workspaces.ensure(keep)
+    const goneWorkspace = await workspaces.ensure(gone)
+    store.setConversation('lark:oc_keep', { ...keep, key: 'lark:oc_keep', workspace: keepWorkspace })
+    store.setConversation('lark:oc_gone', { ...gone, key: 'lark:oc_gone', workspace: goneWorkspace })
+    store.setConversation('lark:ou_dm', {
+      channelId: 'lark', conversationId: 'ou_dm', kind: 'private',
+      principal: { id: 'ou_dm', isOwner: false }, workspace: path.join(dir, 'dm'),
+    })
+    const results = await orchestrator.reconcileGroupRemovals(['oc_keep'])
+    assert.equal(results.length, 1)
+    assert.equal(results[0].removed, true)
+    assert.equal(fs.existsSync(goneWorkspace), false)
+    assert.equal(fs.existsSync(keepWorkspace), true)
+    assert.ok(store.getConversation('lark:oc_keep'))
+    assert.ok(store.getConversation('lark:ou_dm'))
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -34,6 +34,29 @@ test('QQ group event requires the @ group event', () => {
   assert.equal(messages[0].principal.isOwner, false)
 })
 
+test('QQ group message without an @ is ignored in mention mode', () => {
+  const qq = channel()
+  const messages = []
+  qq.on('message', message => messages.push(message))
+  qq._dispatch('GROUP_MESSAGE_CREATE', {
+    id: 'msg-3', content: 'group hello', group_openid: 'group-1',
+    author: { member_openid: 'member-1', bot: false },
+  }, { id: 'event-3' })
+  assert.equal(messages.length, 0)
+})
+
+test('QQ group message without an @ is accepted in all mode', () => {
+  const qq = channel({ replyOn: 'all' })
+  const messages = []
+  qq.on('message', message => messages.push(message))
+  qq._dispatch('GROUP_MESSAGE_CREATE', {
+    id: 'msg-4', content: 'group hello', group_openid: 'group-1',
+    author: { member_openid: 'member-1', bot: false },
+  }, { id: 'event-4' })
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].kind, 'group')
+})
+
 test('QQ send uses the passive msg_id endpoint', async () => {
   const qq = channel()
   const calls = []

@@ -51,10 +51,51 @@ export class WorkspaceManager {
       safeSegment(conversation.conversationId),
     )
   }
+
+  /**
+   * Remove a conversation workspace after its group is gone. Destructive, so
+   * only a real per-conversation directory below this manager's root, recorded
+   * as belonging to this root, and outside every owner path is eligible.
+   */
+  async remove(conversation) {
+    if (this.mode !== 'per_conversation') return { removed: false, reason: 'mode' }
+    const target = this.resolve(conversation)
+    if (!isInside(this.root, target)) return { removed: false, reason: 'outside_root', path: target }
+    for (const value of Object.values(this.ownerPaths)) {
+      const ownerPath = path.resolve(value)
+      if (overlaps(ownerPath, target)) return { removed: false, reason: 'owner_path', path: target }
+    }
+    try {
+      const stat = await fs.lstat(target)
+      if (!stat.isDirectory()) return { removed: false, reason: 'not_directory', path: target }
+    } catch {
+      return { removed: false, reason: 'missing', path: target }
+    }
+    let recorded = ''
+    try {
+      recorded = (await fs.readFile(path.join(target, '.im-bot-root'), 'utf8')).trim()
+    } catch {
+      return { removed: false, reason: 'no_marker', path: target }
+    }
+    if (path.resolve(recorded) !== this.root) return { removed: false, reason: 'marker_mismatch', path: target }
+    await fs.rm(target, { recursive: true, force: true })
+    return { removed: true, path: target }
+  }
 }
 
 async function exists(target) {
   try { await fs.access(target); return true } catch { return false }
+}
+
+function isInside(parent, child) {
+  const relative = path.relative(parent, child)
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
+}
+
+function overlaps(left, right) {
+  const relative = path.relative(left, right)
+  if (relative === '') return true
+  return !relative.startsWith('..') && !path.isAbsolute(relative)
 }
 
 async function copyScheduleCli(target) {

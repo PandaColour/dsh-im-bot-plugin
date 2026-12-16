@@ -20,8 +20,8 @@ window.__ModuleLoader__.load({
       .dingtalk-settings .desc { margin: 0 0 6px; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 22px; }
       .dingtalk-settings .field { display: block; margin: 18px 0; font-size: 14px; line-height: 22px; }
       .dingtalk-settings .field span { display: block; margin-bottom: 8px; }
-      .dingtalk-settings input:not([type=checkbox]), .dingtalk-settings textarea { display: block; width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px; color: var(--dsw-alias-label-primary); background: transparent; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); font: inherit; outline: none; }
-      .dingtalk-settings input:focus, .dingtalk-settings textarea:focus { border-color: var(--dsw-alias-brand-primary-new-colorprimary-new-color); }
+      .dingtalk-settings input:not([type=checkbox]), .dingtalk-settings textarea, .dingtalk-settings select { display: block; width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px; color: var(--dsw-alias-label-primary); background: transparent; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); font: inherit; outline: none; }
+      .dingtalk-settings input:focus, .dingtalk-settings textarea:focus, .dingtalk-settings select:focus { border-color: var(--dsw-alias-brand-primary-new-colorprimary-new-color); }
       .dingtalk-settings textarea { resize: vertical; }
       .dingtalk-settings .actions { display: flex; align-items: center; gap: 12px; margin-top: 22px; }
       .dingtalk-settings button { min-height: 36px; padding: 0 18px; border: none; border-radius: var(--dsw-radius-md); color: #fff; background: var(--dsw-alias-brand-primary-new-colorprimary-new-color); font: inherit; cursor: pointer; }
@@ -36,6 +36,7 @@ window.__ModuleLoader__.load({
       ['robotCode', 'Robot code', 'text'],
       ['owners', 'Owner DingTalk userId / staffId（逗号分隔）', 'textarea'],
       ['privateGroups', '私聊式群 conversationId（逗号分隔）', 'textarea'],
+      ['groupReplyOn', '群聊响应方式', 'reply-mode'],
     ]
     function valueOf(value) { return Array.isArray(value) ? value.join(', ') : (value ?? '') }
     function Page() {
@@ -103,6 +104,11 @@ window.__ModuleLoader__.load({
             h('span', null, label),
             type === 'textarea'
               ? h('textarea', { rows: 3, value: valueOf(config[key]), onChange: e => set(key, e.target.value) })
+              : type === 'reply-mode'
+                ? h('select', { value: valueOf(config[key]) || 'mention', onChange: e => set(key, e.target.value) },
+                  h('option', { value: 'mention' }, '仅 @ 机器人时回复（mention）'),
+                  h('option', { value: 'all' }, '群内每条消息都回复（all）'),
+                )
               : h('input', { type, value: valueOf(config[key]), onChange: e => set(key, e.target.value) }),
           )),
           h('div', { className: 'actions' },
