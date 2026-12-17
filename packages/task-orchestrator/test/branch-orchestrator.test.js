@@ -49,6 +49,7 @@ test('agent fork switches the next-turn binding while A keeps running', async ()
   assert.equal(store.listTasks({ conversationKey: 'test:chat' })[0].runtimeType, 'branch')
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
   const task = await pending
+  await waitFor(() => task.status === 'done')
   assert.equal(task.status, 'done')
   assert.equal(channel.sent.at(-1).text, 'done')
 })
@@ -159,7 +160,77 @@ test('first turn without a completed turn clears the binding and creates B next 
   assert.equal(task.forkedSessionId, '')
   assert.equal(store.getConversation('test:chat').sessionId, '')
   assert.equal(forks, 0)
-  assert.ok(channel.sent.some(item => String(item.text).includes('任务转后台处理')))
+  assert.equal(channel.sent.length, 1)
+  assert.match(channel.sent[0].text, /任务转后台处理/)
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
   await pending
+})
+
+for (const first of [false, true]) {
+  test('active fork releases the lane before A finishes, cancel keeps B ' + (first ? '(first turn)' : '(seeded)'), async t => {
+    const jobs = []
+    const sent = []
+    const store = new MemoryStore()
+    const runtime = {
+      async start({ sessionId, text }) {
+        const job = { ...deferred(), sessionId: sessionId || 's' + jobs.length, text }
+        jobs.push(job)
+        return { sessionId: job.sessionId, result: job.promise }
+      },
+      hasCompletedTurn: () => !first,
+      async cancel(id) { jobs.find(job => job.sessionId === id).resolve({ ok: false, error: 'canceled' }) },
+    }
+    const bot = new TaskOrchestrator({
+      runtime, store, branch: { available: true, fork: async () => 'B' },
+      channel: { id: 'test', async send(_, p) { sent.push(p.text) } },
+      workspaces: { ensure: async () => '/tmp' },
+    })
+    t.after(() => bot.shutdown())
+    const incoming = { channelId: 'test', conversationId: 'chat', senderId: 'u' }
+    const a = bot.handleIncoming({ ...incoming, messageId: 'a', text: 'long' })
+    await waitFor(() => jobs.length === 1)
+    const branch = await bot.forkForSession('s0')
+    const b = bot.handleIncoming({ ...incoming, messageId: 'b', text: 'next' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(jobs.length, 2)
+    assert.equal(jobs[1].sessionId, first ? 's1' : 'B')
+    await bot.cancel(branch.jobId)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(jobs.length, 2)
+    assert.equal(store.getConversation('test:chat').sessionId, jobs[1].sessionId)
+    assert.equal(bot.status(branch.jobId).status, 'canceled')
+    jobs[1].resolve({ ok: true, text: '{"action":true,"reply_text":"next done"}' })
+    await Promise.all([a, b])
+    assert.equal(sent.at(-1), 'next done')
+  })
+}
+
+test('removal cancels the live first-turn branch without retrying into a deleted group', async t => {
+  const store = new MemoryStore()
+  const jobs = []
+  const runtime = {
+    async start() {
+      const job = deferred()
+      jobs.push(job)
+      return { sessionId: 'group-' + jobs.length, result: job.promise }
+    },
+    hasCompletedTurn: () => false,
+    async cancel() { jobs[0].resolve({ ok: false, error: 'canceled' }) },
+  }
+  const bot = new TaskOrchestrator({
+    runtime, store, branch: { available: true },
+    channel: { id: 'test', async send() {} },
+    workspaces: { ensure: async () => '/tmp', remove: async () => ({ removed: true }) },
+  })
+  t.after(() => bot.shutdown())
+  const incoming = { channelId: 'test', conversationId: 'team', kind: 'group', messageId: 'a', text: 'slow' }
+  const pending = bot.handleIncoming(incoming)
+  await waitFor(() => jobs.length === 1)
+  await bot.forkForSession('group-1')
+  const task = await pending
+  await bot.handleGroupRemoved(incoming)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(task.status, 'canceled')
+  assert.equal(jobs.length, 1)
+  assert.equal(store.getConversation('test:team'), null)
 })

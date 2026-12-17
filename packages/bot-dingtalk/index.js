@@ -1,17 +1,18 @@
 import os from 'node:os'
 import path from 'node:path'
 import { DingTalkChannel } from './src/channel.js'
-import { AdminServer, loadSettings, registerAdminRoutes } from 'dsh-task-orchestrator/src/admin.js'
-import { WorkspaceManager } from 'dsh-task-orchestrator/src/workspace.js'
+import { AdminServer, loadSettings, registerAdminRoutes } from '../task-orchestrator/src/admin.js'
+import { WorkspaceManager } from '../task-orchestrator/src/workspace.js'
 
 export const name = 'dsh-bot-dingtalk'
 export const inject = ['tasks']
 
 export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-  const settingsFile = path.join(home, 'im-bot', 'bot-dingtalk.json')
+  const root = config.root || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web')
+  const settingsFile = path.join(root, 'bot-dingtalk.json')
   const defaults = {
-    responseRoot: config.responseRoot || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web', 'dingtalk'),
+    responseRoot: config.responseRoot || path.join(root, 'dingtalk'),
     appKey: config.appKey || '',
     appSecret: config.appSecret || '',
     robotCode: config.robotCode || '',

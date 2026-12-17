@@ -2,21 +2,22 @@ export const SCHEDULE_CLI_SECTION = `## 定时任务脚本
 会话目录内有 Node 脚本 .lark_schedule_cli.js：
 
 node .lark_schedule_cli.js add --type cycle --count 5 --interval 5 --command "..."
+node .lark_schedule_cli.js add --type cycle --count 1 --interval 1 --command "检查服务状态" --tool "monitor.mjs"
 node .lark_schedule_cli.js list
 node .lark_schedule_cli.js remove --id st_xxx
 
-创建前先 list 去重；不要在定时任务会话中再创建定时任务。`
+--tool 可选，填写工作区内的辅助脚本，由执行任务的 DSH 按需调用。创建前先 list 去重。不要在定时任务会话中再创建定时任务。`
 
-export function buildScheduledPrompt({ title, text, timing }) {
+export function buildScheduledPrompt({ title, text, timing, tool }) {
   return [
     '【定时任务触发】',
     `任务名称：${String(title || 'IM scheduled task')}`,
     `任务要求：${String(text || '')}`,
-    ...(arguments[0]?.tool ? [`建议工具：${String(arguments[0].tool)}`] : []),
+    ...(tool ? [`可选辅助脚本：${JSON.stringify(tool)}。调度器未预先执行。请按需调用，并根据实际结果分析。`] : []),
     `触发规则：${JSON.stringify(timing || {})}`,
     '',
     '这是一个独立的 DSH 会话，不要假设存在聊天历史。',
-    '使用当前 Host 已挂载的文件、Bash、搜索、任务和定时工具完成任务。',
+    '现在执行任务。请根据任务要求选择可用工具，不能假设脚本已运行。',
     '需要管理定时任务时使用会话目录下的 Node 脚本 .lark_schedule_cli.js。',
     '完成后按系统提示的 IM final_answer 格式输出最终结果。',
   ].join('\n')

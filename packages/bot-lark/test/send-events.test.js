@@ -38,3 +38,31 @@ test('emits recalled and group events', () => {
   assert.equal(events[0][1].messageId, 'om_1')
   assert.equal(events[1][0], 'added')
 })
+
+test('member events only notify the script, bot removal and disband still trigger group cleanup', async () => {
+  const channel = new LarkChannel({ id: 'lark' })
+  const events = []
+  const removed = []
+  channel.on('group_event', event => events.push(event))
+  channel.on('group_removed', event => removed.push(event.type))
+  for (const action of ['added', 'deleted']) {
+    await channel._dispatch({
+      header: { event_id: action, event_type: 'im.chat.member.user.' + action + '_v1', token: 'secret' },
+      event: {
+        chat_id: 'team', users: [{ user_id: { open_id: 'A' } }, { user_id: { open_id: 'B' } }, {}],
+      },
+    })
+  }
+  assert.deepEqual(removed, [])
+  assert.deepEqual(events, [
+    { type: 'group_join', chatId: 'team', subject: 'member', userIds: ['A', 'B'], eventId: 'added' },
+    { type: 'group_leave', chatId: 'team', subject: 'member', userIds: ['A', 'B'], eventId: 'deleted' },
+  ])
+  for (const key of ['member.bot.added', 'member.bot.deleted', 'disbanded']) {
+    await channel._dispatch({ type: 'im.chat.' + key + '_v1', event: { chat_id: 'team' } })
+  }
+  assert.deepEqual(events.slice(2).map(e => [e.type, e.subject]), [
+    ['group_join', 'bot'], ['group_leave', 'bot'], ['group_disband', 'group'],
+  ])
+  assert.deepEqual(removed, ['im.chat.member.bot.deleted_v1', 'im.chat.disbanded_v1'])
+})

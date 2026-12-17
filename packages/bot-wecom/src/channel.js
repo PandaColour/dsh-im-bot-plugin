@@ -222,7 +222,7 @@ export class WecomChannel extends EventEmitter {
       senderId,
       kind: chatId ? 'group' : 'private',
       text,
-      principal: { id: senderId, isOwner: this.owners.has(senderId) },
+      principal: { id: senderId, isOwner: !chatId && this.owners.has(senderId) },
       metadata: { agentId: this.agentId, chatId },
     })
   }

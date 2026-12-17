@@ -8,6 +8,12 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value, (key, item) => key.startsWith('_') ? undefined : item))
 }
 
+function applyCategories(tasks, categories) {
+  for (const [id, category] of categories) {
+    if (tasks[id]) tasks[id].category = category
+  }
+}
+
 export class MemoryStore {
   constructor(data = EMPTY()) {
     this.data = clone(data)
@@ -31,6 +37,10 @@ export class MemoryStore {
 
   setTask(id, value) {
     this.data.tasks[id] = clone(value)
+  }
+
+  setTaskCategories(categories) {
+    applyCategories(this.data.tasks, categories)
   }
 
   listTasks(filter = {}) {
@@ -85,6 +95,11 @@ export class FileStore {
   removeConversation(key) { delete this.data.conversations[key]; this._flush() }
   getTask(id) { return clone(this.data.tasks[id] || null) }
   setTask(id, value) { this.data.tasks[id] = clone(value); this._flush() }
+
+  setTaskCategories(categories) {
+    applyCategories(this.data.tasks, categories)
+    this._flush()
+  }
 
   listTasks(filter = {}) {
     return MemoryStore.prototype.listTasks.call({ data: this.data }, filter)

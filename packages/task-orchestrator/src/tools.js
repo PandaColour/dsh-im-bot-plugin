@@ -60,6 +60,8 @@ export function registerTaskTools(ctx, hub) {
       if (!conversation) throw new Error('no IM conversation is bound to this session')
       const channel = hub.channels.get(conversation.channelId)
       if (!channel) throw new Error('IM channel is not loaded')
+      const target = channel.status(String(args.id || ''))
+      if (target?.conversationKey !== conversation.key || target.runtimeType !== 'branch') throw new Error('当前会话中没有这个分支')
       const task = await channel.cancel(String(args.id || ''))
       return { id: task.id, status: task.status }
     },

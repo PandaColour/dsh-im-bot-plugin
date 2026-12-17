@@ -39,7 +39,7 @@ export class QQChannel extends EventEmitter {
     this.refreshTimer = null
     this.reconnectTimer = null
     this.seq = null
-    this.stopped = false
+    this.stopped = true
     this.msgSeq = new Map()
   }
 

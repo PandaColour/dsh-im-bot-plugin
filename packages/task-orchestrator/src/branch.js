@@ -20,9 +20,9 @@ export function createBranchManager(ctx, config = {}, { runtime } = {}) {
   let kind = ''
   let detail = ''
 
-  if (config.strategy !== 'cli' && ctx?.sessions?.fork && runtime?.forkSession) {
+  if (config.strategy !== 'cli' && (ctx?.sessions?.fork || (ctx?.agents?.create && ctx?.sessions)) && runtime?.forkSession) {
     kind = 'native'
-    detail = 'ctx.sessions.fork'
+    detail = 'agent session seed'
   } else if (config.strategy !== 'native' && config.strategy !== 'off') {
     const profile = String(config.profile || 'headless')
     let help = ''

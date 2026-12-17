@@ -1,38 +1,40 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { load, save, withLock } from '../bin/schedule_cli.js'
 import { buildScheduledPrompt } from './scheduled.js'
 import { runScheduledDsh } from './dsh-runner.js'
 import { parseFinalAnswer } from './final-answer.js'
 
-const TASK_FILE = 'scheduled.json'
-const LOCK_FILE = '.scheduled.lock'
+const MAX_ONCE_ATTEMPTS = 3
 
-function readTasks(workspace) {
-  try {
-    const data = JSON.parse(fs.readFileSync(path.join(workspace, TASK_FILE), 'utf8'))
-    return Array.isArray(data.tasks) ? data.tasks : []
-  } catch { return [] }
+function update(workspace, mutate) {
+  return withLock(workspace, () => {
+    const data = load(workspace)
+    const result = mutate(data.tasks)
+    if (result !== undefined) save(workspace, data)
+    return result
+  })
 }
 
-function writeTasks(workspace, tasks) {
-  const file = path.join(workspace, TASK_FILE)
-  const tmp = `${file}.tmp${process.pid}`
-  fs.writeFileSync(tmp, JSON.stringify({ version: 1, tasks }, null, 2), { mode: 0o600 })
-  fs.renameSync(tmp, file)
-}
-
-function newId() {
-  return `st_${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)}_${randomUUID().slice(0, 6)}`
+function nextInterval(task) {
+  const intervals = Array.isArray(task.intervals) ? task.intervals.filter(n => Number(n) > 0) : []
+  if (!intervals.length) return Math.max(1, Number(task.interval) || 1)
+  const index = Number(task.interval_index || 0) % intervals.length
+  task.interval_index = index + 1
+  return Number(intervals[index])
 }
 
 export class ScheduleManager {
-  constructor(hub, { intervalMs = 60000, logger = console, run = runScheduledDsh } = {}) {
+  constructor(hub, { intervalMs = 60000, concurrency = 4, logger = console, run = runScheduledDsh } = {}) {
     this.hub = hub
     this.intervalMs = Math.max(10000, Number(intervalMs) || 60000)
+    this.concurrency = Number.isSafeInteger(concurrency) && concurrency > 0 ? concurrency : 4
     this.logger = logger
     this.run = run
-    this.running = new Set()
+    this.pending = new Set()
+    this.queue = []
+    this.active = 0
     this.timer = null
   }
 
@@ -45,109 +47,153 @@ export class ScheduleManager {
   stop() {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    for (const item of this.queue) this.pending.delete(item.key)
+    this.queue = []
   }
 
-  add({ conversation, title = '', text = '', timing = {} } = {}) {
+  add({ conversation, title = '', text = '', timing = {}, tool = '' } = {}) {
     if (!conversation?.workspace) throw new Error('schedule requires a conversation workspace')
-    const workspace = conversation.workspace
     const type = timing.kind === 'once' || timing.kind === 'after' ? 'once' : 'cycle'
     const seconds = Number(timing.after_seconds || timing.every_seconds || 0)
     const count = Math.max(1, Math.round((seconds || 60) / 60))
-    const interval = timing.kind === 'every' ? count : count
     const command = String(text || '').trim()
+    tool = String(tool || '').trim()
     if (!command) throw new Error('定时任务内容不能为空')
-    const tasks = readTasks(workspace)
-    const existing = tasks.find(task => task.type === type && String(task.command || '').trim() === command)
-    if (existing) return { ...existing, duplicate: true }
-    const task = {
-      id: newId(), type, hit_count: count, interval,
-      intervals: [], interval_index: 0, command, tool: '',
-      enabled: true, created_at: new Date().toISOString(),
-      last_fired_at: '', fire_count: 0, title: String(title || ''),
-      conversationKey: conversation.key || '', channelId: conversation.channelId,
-      conversationId: conversation.conversationId, principal: conversation.principal,
-    }
-    tasks.push(task)
-    writeTasks(workspace, tasks)
-    return task
+    return update(conversation.workspace, tasks => {
+      const existing = tasks.find(task => task.type === type && String(task.command || '').trim() === command && (task.tool || '') === tool)
+      if (existing) return { ...existing, duplicate: true }
+      const task = {
+        id: 'st_' + randomUUID(), type, hit_count: count, interval: count,
+        intervals: [], interval_index: 0, command, tool,
+        enabled: true, created_at: new Date().toISOString(),
+        last_fired_at: '', fire_count: 0, title: String(title || ''),
+      }
+      tasks.push(task)
+      return task
+    })
   }
 
   list(conversation) {
     if (!conversation?.workspace) return []
-    return readTasks(conversation.workspace)
+    return load(conversation.workspace).tasks
   }
 
   remove(conversation, id) {
     if (!conversation?.workspace) throw new Error('schedule requires a conversation workspace')
-    const tasks = readTasks(conversation.workspace)
-    const next = tasks.filter(task => task.id !== id)
-    if (next.length === tasks.length) throw new Error(`定时任务不存在：${id}`)
-    writeTasks(conversation.workspace, next)
+    update(conversation.workspace, tasks => {
+      const index = tasks.findIndex(task => task.id === id)
+      if (index < 0) throw new Error(`定时任务不存在：${id}`)
+      return tasks.splice(index, 1)
+    })
   }
 
   async tick() {
-    const conversations = new Map()
-    for (const value of Object.values(this.hub.store.data?.conversations || {})) {
-      if (!value?.workspace) continue
-      conversations.set(path.resolve(value.workspace), value)
-    }
-    for (const [workspace, conversation] of conversations) {
-      let tasks = readTasks(workspace)
-      if (!tasks.length) continue
-      const due = []
-      tasks = tasks.map(task => {
-        if (task.enabled === false) return task
-        const next = { ...task }
-        next.hit_count = Number(next.hit_count || 0) - 1
-        if (next.hit_count <= 0) {
-          due.push({ ...next })
-          if (next.type === 'once') return null
-          const intervals = Array.isArray(next.intervals) ? next.intervals.filter(n => Number(n) > 0) : []
-          if (intervals.length) {
-            const index = Number(next.interval_index || 0) % intervals.length
-            next.hit_count = Number(intervals[index])
-            next.interval_index = index + 1
-          } else {
-            next.hit_count = Math.max(1, Number(next.interval || 1))
+    const visited = new Set()
+    for (const [binding, conversation] of Object.entries(this.hub.store.data?.conversations || {})) {
+      if (!conversation?.workspace) continue
+      const workspace = path.resolve(conversation.workspace)
+      const bot = this.hub.channels.get(conversation.channelId)
+      if (!bot || bot.channel.running === false || visited.has(workspace)) continue
+      visited.add(workspace)
+      if (!fs.existsSync(path.join(workspace, 'scheduled.json'))) continue
+      try {
+        const due = update(workspace, tasks => {
+          const ready = []
+          let changed = false
+          for (const task of tasks) {
+            const key = JSON.stringify([workspace, task.id])
+            if (!task.id || task.enabled === false) continue
+            if (this.pending.has(key)) {
+              // Zero marks a queued job. Active cycles keep their original cadence.
+              if (task.type === 'cycle' && task.hit_count > 0) {
+                task.hit_count = task.hit_count > 1 ? task.hit_count - 1 : nextInterval(task)
+                changed = true
+              }
+              continue
+            }
+            task.hit_count = Math.max(0, Number(task.hit_count || 0) - 1)
+            changed = true
+            if (!task.hit_count) ready.push({ binding, workspace, id: task.id, key })
           }
-          next.last_fired_at = new Date().toISOString()
-          next.fire_count = Number(next.fire_count || 0) + 1
+          if (changed) return ready
+        })
+        for (const item of due || []) {
+          if (this.pending.has(item.key)) continue
+          this.pending.add(item.key)
+          this.queue.push(item)
         }
-        return next
-      }).filter(Boolean)
-      writeTasks(workspace, tasks)
-      for (const task of due) this._execute(workspace, conversation, task).catch(error => {
+      } catch (error) {
+        this.logger.warn?.('[scheduler] workspace scan failed', error)
+      }
+    }
+    this._drain()
+  }
+
+  _drain() {
+    while (this.active < this.concurrency && this.queue.length) {
+      const item = this.queue.shift()
+      this.active++
+      this._execute(item).catch(error => {
         this.logger.warn?.('[scheduler] execute failed', error)
+      }).finally(() => {
+        this.pending.delete(item.key)
+        this.active--
+        this._drain()
       })
     }
   }
 
-  async _execute(workspace, conversation, task) {
-    if (this.running.has(task.id)) return
-    this.running.add(task.id)
+  async _execute({ binding, workspace, id }) {
+    // A queued task can be removed or lose its owner before a slot is free.
+    const conversation = this.hub.store.getConversation(binding)
+    if (!conversation?.workspace || path.resolve(conversation.workspace) !== workspace) return
+    const bot = this.hub.channels.get(conversation.channelId)
+    if (!bot || bot.channel.running === false) return
+    const task = update(workspace, tasks => {
+      const current = tasks.find(item => item.id === id)
+      if (!current || current.enabled === false || current.hit_count > 0) return
+      current.hit_count = current.type === 'once' ? 1 : nextInterval(current)
+      current.last_fired_at = new Date().toISOString()
+      current.fire_count = Number(current.fire_count || 0) + 1
+      return current
+    })
+    if (!task) return
+    const owner = conversation.kind === 'private' && conversation.principal?.isOwner
+      && bot.channel.owners?.has(conversation.principal.id)
+    let answer
+    let failure
     try {
-      const channel = this.hub.channels.get(conversation.channelId)
-      if (!channel) return
       const result = await this.run({
+        channelId: conversation.channelId,
         cwd: workspace,
         prompt: buildScheduledPrompt({ title: task.title, text: task.command, tool: task.tool, timing: { type: task.type } }),
-        permissionMode: conversation.principal?.isOwner ? 'danger-full-access' : 'workspace-write',
+        permissionMode: owner ? 'danger-full-access' : 'workspace-write',
       })
-      if (!result.ok) {
-        await channel.channel?.send?.(conversation, { text: `定时任务失败：${result.error}` })
-        return
-      }
-      const parsed = parseFinalAnswer(result.text)
-      if (parsed.ok && parsed.answer.action) {
-        await channel.channel?.send?.(conversation, {
-          text: parsed.answer.reply_text,
-          files: parsed.answer.files,
-          images: parsed.answer.images,
-          card: parsed.answer.card,
-        })
-      }
-    } finally {
-      this.running.delete(task.id)
+      if (!result.ok) throw new Error(result.error || 'DSH 执行失败')
+      answer = parseFinalAnswer(result.text).answer
+      if (!answer) throw new Error('无法解析 DSH 的 final_answer')
+    } catch (error) {
+      failure = error
+    }
+
+    // Never hold the JSON lock while waiting for DSH or sending a message.
+    if (task.type === 'once' && fs.existsSync(workspace)) {
+      update(workspace, tasks => {
+        const index = tasks.findIndex(item => item.id === id)
+        if (index < 0) return
+        if (!failure) tasks.splice(index, 1)
+        else if (task.fire_count >= MAX_ONCE_ATTEMPTS) tasks[index].enabled = false
+        return true
+      })
+    }
+    if (bot.channel.running === false || !this.hub.store.getConversation(binding)) return
+    if (failure) {
+      const retry = task.type !== 'once' ? '' : task.fire_count < MAX_ONCE_ATTEMPTS ? '，下一轮重试' : '，已停用'
+      await bot.send(conversation, { text: `定时任务失败${retry}：${failure.message}` })
+    } else if (answer.action) {
+      await bot.send(conversation, {
+        text: answer.reply_text, files: answer.files, images: answer.images, card: answer.card,
+      })
     }
   }
 }

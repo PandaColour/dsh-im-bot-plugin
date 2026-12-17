@@ -17,7 +17,7 @@ export class WorkspaceManager {
     this.ownerPaths = { ...ownerPaths }
   }
 
-  async ensure(conversation) {
+  async ensure(conversation, durationStats) {
     const target = this.resolve(conversation)
     const existed = await exists(target)
     await fs.mkdir(target, { recursive: true })
@@ -29,6 +29,7 @@ export class WorkspaceManager {
         await copyBaseEnv(this.root, target)
       }
     }
+    durationStats?.refresh({ conversation, conversationKey: conversation.key, workspace: target })
     return target
   }
 

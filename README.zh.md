@@ -2,7 +2,7 @@
 
 把 Lark / 飞书、企业微信、QQ、钉钉接入 **DeepSeek Harness** 的 IM 机器人插件。
 
-English | [中文](README.zh.md)
+[English](README.md) | 中文 · [安装与模型设置](docs/im-web.md)
 
 ## 定位
 
@@ -137,7 +137,7 @@ group:
 
 当前提供：
 
-- DSH Web 的 **设置 → Lark 机器人 / 企业微信机器人 / QQ 机器人 / 钉钉机器人**；
+- DSH Web 的 **IM机器人 → 管理**；
 - `/status`：当前会话的任务列表；
 - `/stop <job-id>`：终止当前会话的后台任务；
 - task JSON 状态文件：可由运维读取；
@@ -147,12 +147,12 @@ group:
 
 ```text
 http://127.0.0.1:3080/
-  → 设置 → Lark 机器人 / 企业微信机器人 / QQ 机器人 / 钉钉机器人
+  → IM机器人 → 管理
 ```
 
 设置页只需要平台凭据和 Owner 标识；lark-cli 的凭据 profile 和 HOME 由插件内部管理。
 
-Lark / 企业微信 / QQ / 钉钉四个机器人的设置页都提供「群聊响应方式」：默认 `mention` 只在 @ 机器人时回复，可改为 `all` 回复群内每条消息；也可以把特定群填进 `privateGroups` 当作私聊处理（不要求 @）。该配置按 channel 生效，不影响其他机器人或 DSH Web。各平台对群消息的投递能力不同：QQ 需要机器人权限支持 `GROUP_MESSAGE_CREATE`，钉钉需要机器人具备接收群内所有消息的权限，企业微信自建应用回调只推送 @ 机器人的群消息——平台不投递的消息，插件无法回复。lark-cli 消费者的 stderr 会写到 `$DSH_HOME/im-bot/bot-lark-consumer.log`，机器人身份解析失败、@ 未命中、事件流退出等信息都在里面。
+Lark / 企业微信 / QQ / 钉钉四个机器人的设置页都提供「群聊响应方式」：默认 `mention` 只在 @ 机器人时回复，可改为 `all` 回复群内每条消息；也可以把特定群填进 `privateGroups` 当作私聊处理（不要求 @）。该配置按 channel 生效，不影响其他机器人或 DSH Web。各平台对群消息的投递能力不同：QQ 需要机器人权限支持 `GROUP_MESSAGE_CREATE`，钉钉需要机器人具备接收群内所有消息的权限，企业微信自建应用回调只推送 @ 机器人的群消息——平台不投递的消息，插件无法回复。lark-cli 消费者的 stderr 会写到 `$DSH_HOME/im-bot/<profile>/bot-lark-consumer.log`，机器人身份解析失败、@ 未命中、事件流退出等信息都在里面。
 
 每个机器人设置页顶部有实时状态和 **关闭 / 启动** 按钮：
 
@@ -246,53 +246,14 @@ DeepSeek Harness
 
 ## 安装
 
-### 1. 准备
-
-- Node.js >= 24.9
-- 可常驻的 DSH Host
-- Lark / 飞书、企业微信、QQ 或钉钉机器人应用
-- lark-cli（Lark）
-- 可写的 workspace 和 state 目录
-
-### 2. 选择品牌
-
-插件支持：
-
-```text
-brand: lark    # Lark 国际版
-brand: feishu  # 国内飞书
-```
-
-App ID / App Secret 必须和品牌一致；切换品牌需要重新用 lark-cli 初始化对应应用。
-
-### 3. 安装一个 bot
-
 ```bash
-dsh plugin --profile bot-lark add file:/path/to/packages/bot-lark
+npm ci
+node bin/dsh-im.js install
 ```
 
-一个 profile 只有一个 `dsh-task-orchestrator`，可安装多个 `dsh-bot-*`。需要完全隔离状态的 bot 应用使用独立 profile / `DSH_HOME`。
+默认安装到现有的 `web` profile。重启 DSH Web，在左侧「IM机器人」管理四个平台。IM 默认跟随 Web 模型。每个机器人都可以单独选择模型、思考强度。
 
-### 4. 配置
-
-```yaml
-- id: bot-lark
-  name: dsh-bot-lark
-  config:
-    owners: [ou_owner]
-    group:
-      privateGroups: []
-    responseRoot: /srv/dsh-im/web/lark
-```
-
-### 5. 启动
-
-```bash
-dsh-bot-lark doctor
-dsh --profile bot-lark
-```
-
-详细流程见 [docs/install.md](docs/install.md)。
+也可以通过 `node bin/dsh-im.js start --profile im` 单独运行。详见 [独立 profile 和 npx 安装](docs/im-web.md)。
 
 ## 响应根目录
 
@@ -330,12 +291,12 @@ responseRoot: /srv/lark-bot/workspaces
 每个 Lark bot 由插件内部管理独立 HOME：
 
 ```text
-$DSH_HOME/im-bot/bots/<appId>/lark-cli-home/
+$DSH_HOME/im-bot/<profile>/bots/<appId>/lark-cli-home/
 ```
 
 用户只需要填写 App ID / App Secret，不需要配置 profile 或 HOME。
 
-已有默认 lark-cli 配置时，插件会在首次启动时把它复制到该 bot 的专属 HOME；之后事件消费、发送和 owner 查询都使用这个 HOME。
+保存凭据会初始化该应用的独立 HOME。建议用该应用的 open_id 指定管理员。
 
 ## 读取闸门
 
@@ -411,7 +372,8 @@ CLI-like profile  → dsh-cmd-starter >= 0.4.0 + --fork
 ```text
 /status                 当前会话任务
 /stop <job-id>          终止任务
-/schedule <秒数> <内容>  创建定时任务（写入 scheduled.json）
+/schedule <秒数> [--tool 辅助脚本] <内容>  创建定时任务（写入 scheduled.json）
+/schedule 60 --tool monitor.mjs 检查服务状态，发现异常再通知
 ```
 
 定时任务脚本：
@@ -419,12 +381,17 @@ CLI-like profile  → dsh-cmd-starter >= 0.4.0 + --fork
 ```text
 node .lark_schedule_cli.js add --type once --count 10 --command "..."
 node .lark_schedule_cli.js add --type cycle --count 5 --interval 5 --command "..."
+node .lark_schedule_cli.js add --type cycle --count 1 --interval 1 --command "检查服务状态" --tool monitor.mjs
 node .lark_schedule_cli.js list
 node .lark_schedule_cli.js remove --id st_xxx
 node .lark_schedule_cli.js clear --yes
 ```
 
-到点后由 Host 在会话工作目录拉起一次性 `dsh --profile headless`，任务 prompt 包含命令和建议脚本，不占用聊天 session。
+默认每分钟扫描一次。到点后在会话工作目录启动独立的 `dsh --profile headless`，通过命令行注入任务要求和可选的 `tool` 脚本路径。DSH 自行决定是否调用脚本。调度器不会预先执行脚本，也不会把脚本内容拼接成 shell 命令。
+
+每个调度器默认允许 4 个 DSH 定时任务并发，可通过 `tasks.schedulerConcurrency` 调整。等待中的任务按投递顺序执行。同一工作区内相同任务在排队或运行时不重复投递，跳过的轮次不增加执行计数。停用机器人后暂停调度。
+
+一次性任务成功后移除。DSH 执行失败或结果格式无效时，下一轮重试，累计失败 3 次后停用并保留记录。已执行成功但通知发送失败时不会自动重新执行。对外产生副作用的任务应自行防止重复操作。
 
 ## final_answer 处理
 
@@ -456,7 +423,7 @@ npm test
 npm run release:prepare
 ```
 
-生成 `dist/`，并把本地 `file:` 依赖改写为版本依赖。
+生成包含四个通道及任务调度器的单个 `dist/dsh-im-*.tgz` 安装包。
 
 ## 当前边界
 

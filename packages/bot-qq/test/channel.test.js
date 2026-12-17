@@ -69,3 +69,7 @@ test('QQ send uses the passive msg_id endpoint', async () => {
   assert.equal(calls[0].options.body.msg_id, 'msg-1')
   assert.equal(calls[0].options.body.content, 'reply')
 })
+
+test('QQ transport is inactive until started, including for scheduled work', () => {
+  assert.equal(channel().running, false)
+})

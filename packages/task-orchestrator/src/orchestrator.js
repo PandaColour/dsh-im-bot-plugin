@@ -10,8 +10,6 @@ import {
 import { FINAL_ANSWER_CORRECTION, parseFinalAnswer } from './final-answer.js'
 import { DurationStats } from './duration-stats.js'
 
-const TIMEOUT = Symbol('timeout')
-
 function defaultLogger(level, message, meta) {
   const line = `[task-orchestrator] ${message}`
   if (level === 'error') console.error(line, meta || '')
@@ -22,6 +20,8 @@ export class TaskOrchestrator {
   constructor({
     channel,
     runtime,
+    history,
+    events,
     store,
     workspaces,
     config = {},
@@ -37,6 +37,8 @@ export class TaskOrchestrator {
     this.channel = channel
     this.runtime = runtime
     this.store = store
+    this.history = history
+    this.events = events
     this.workspaces = workspaces
     this.config = {
       foregroundSeconds: 300,
@@ -50,7 +52,10 @@ export class TaskOrchestrator {
     this.log = logger
     this.scheduler = scheduler
     this.branch = branch
-    this.durationStats = new DurationStats({ store })
+    this.durationStats = new DurationStats({
+      store, clock, classifier: runtime.backgroundFor?.(channel.id),
+      contextFor: task => history?.beforeTask?.(channel, task) || [],
+    })
     this.lanes = new Map()
     this.tasks = new Map()
     this.taskLocks = new Map()
@@ -59,29 +64,34 @@ export class TaskOrchestrator {
     this.stopped = false
   }
 
+  async send(conversation, payload) {
+    await this.channel.send(conversation, payload)
+    this.history?.record(this.channel, conversation, 'bot', payload)
+  }
+
   async handleIncoming(message) {
     if (this.stopped) return null
     const conversation = normalizeConversation(message)
     const key = conversationKey(conversation)
     if (this.store.markSeen(key, message.messageId)) return null
-    const text = messageText(message).trim()
+    const original = messageText(message)
+    const text = original.trim()
     if (!text) return null
+    const historySeq = this.history?.record(this.channel, conversation, 'user', { text: original, messageId: message.messageId })
     if (await this._command(conversation, text)) return null
-    return this._serial(key, () => this._runDefault(conversation, text, message.messageId))
+    return this._serial(key, () => this._runDefault(conversation, text, message.messageId, historySeq))
   }
 
-  async schedule({ conversation, title, text, timing }) {
+  async schedule({ conversation, title, text, timing, tool }) {
     if (!this.scheduler) throw new Error('定时任务调度器不可用')
     const normalized = normalizeConversation(conversation)
-    const workspace = await this.workspaces.ensure(normalized)
-    return this.scheduler.add({
-      conversation: {
-        ...normalized, workspace, key: conversationKey(normalized),
-      },
-      title,
-      text,
-      timing,
-    })
+    const workspace = await this.workspaces.ensure(normalized, this.durationStats)
+    const binding = { ...normalized, workspace }
+    const task = this.scheduler.add({ conversation: binding, title, text, timing, tool })
+    if (!this.store.getConversation(binding.key)) {
+      this.store.setConversation(binding.key, { ...binding, scheduleOnly: true })
+    }
+    return task
   }
 
   async cancel(taskId) {
@@ -90,18 +100,18 @@ export class TaskOrchestrator {
     if ([TASK_STATUS.DONE, TASK_STATUS.FAILED, TASK_STATUS.CANCELED].includes(task.status)) {
       return task
     }
-    try {
-      await this.runtime.cancel(task.sessionId)
-    } catch (error) {
-      this.log('warn', 'cancel runtime failed', errorText(error))
-    }
     const next = this._update(task, {
       status: TASK_STATUS.CANCELED,
       finishedAt: nowIso(this.clock),
       error: 'canceled',
     })
     this._clearTaskTimers(taskId)
-    await this.channel.send(task.conversation, {
+    try {
+      await this.runtime.cancel(task.sessionId)
+    } catch (error) {
+      this.log('warn', 'cancel runtime failed', errorText(error))
+    }
+    await this.send(task.conversation, {
       text: `后台任务已终止（Job ID: ${taskId}）。`,
     }).catch(error => this.log('warn', 'cancel notice failed', errorText(error)))
     return next
@@ -115,9 +125,12 @@ export class TaskOrchestrator {
     return this.tasks.get(taskId) || this.store.getTask(taskId)
   }
 
-  async handleRecall({ messageId } = {}) {
+  async handleRecall({ messageId, conversationId } = {}) {
     if (!messageId) return null
+    this.history?.change(this.channel, { messageId, conversationId }, 'recalled')
     const task = this.store.listTasks({}).find(item => item.messageId === String(messageId)
+      && item.conversation?.channelId === this.channel.id
+      && (!conversationId || item.conversation?.conversationId === conversationId)
       && [TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(item.status))
     if (!task) return null
     return this.cancel(task.id)
@@ -157,6 +170,7 @@ export class TaskOrchestrator {
         cleanup = { removed: false, reason: 'error', error: errorText(error) }
         this.log('warn', 'group workspace cleanup failed', errorText(error))
       }
+      this.history?.change(this.channel, { conversationId }, 'removed')
       this.store.removeConversation(key)
       return { conversationKey: key, ...cleanup }
     })
@@ -165,18 +179,19 @@ export class TaskOrchestrator {
   async _cancelConversationTasks(key) {
     const active = this.store.listTasks({ conversationKey: key })
       .filter(task => [TASK_STATUS.QUEUED, TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(task.status))
-    for (const task of active) {
-      try {
-        if (task.sessionId) await this.runtime.cancel(task.sessionId)
-      } catch (error) {
-        this.log('warn', 'cancel task for removed group failed', errorText(error))
-      }
+    for (const stored of active) {
+      const task = this.tasks.get(stored.id) || stored
       this._clearTaskTimers(task.id)
       this._save(task, {
         status: TASK_STATUS.CANCELED,
         finishedAt: nowIso(this.clock),
         error: 'group removed',
       })
+      try {
+        if (task.sessionId) await this.runtime.cancel(task.sessionId)
+      } catch (error) {
+        this.log('warn', 'cancel task for removed group failed', errorText(error))
+      }
     }
   }
 
@@ -200,7 +215,9 @@ export class TaskOrchestrator {
     return results
   }
 
-  handleUpdated() { return null }
+  handleUpdated(event = {}) {
+    this.history?.change(this.channel, event, 'edited')
+  }
 
   async shutdown() {
     this.stopped = true
@@ -236,20 +253,28 @@ export class TaskOrchestrator {
     }
   }
 
-  async _runDefault(conversation, text, messageId) {
+  async _runDefault(conversation, text, messageId, historySeq) {
     const key = conversationKey(conversation)
-    const workspace = await this.workspaces.ensure(conversation)
+    const workspace = await this.workspaces.ensure(conversation, this.durationStats)
     const binding = this.store.getConversation(key) || {}
+    if (binding.scheduleOnly || (!binding.key && !binding.sessionId)) {
+      await this.events?.dispatch({
+        type: 'first_chat', chatId: conversation.conversationId, eventId: messageId,
+        userId: conversation.principal.id, workspace,
+        role: conversation.kind === 'group' ? 'group' : conversation.principal.isOwner ? 'owner' : 'other',
+      })
+    }
     const task = this._createTask({
       runtimeType: TASK_TYPES.DEFAULT,
       conversationKey: key,
       conversation,
       workspace,
       alias: '',
-      messageId,
+      messageId, historySeq,
       command: text,
     })
     await this._acknowledge(conversation, messageId)
+    if (task.status === TASK_STATUS.CANCELED) return task
     const started = this.runtime.start({
       conversation,
       workspace,
@@ -258,9 +283,13 @@ export class TaskOrchestrator {
       fresh: false,
     })
     const session = await started
+    if (task.status === TASK_STATUS.CANCELED) {
+      await this.runtime.cancel(session.sessionId)
+      return task
+    }
     if (session.sessionId) {
       this.store.setConversation(key, {
-        ...binding, workspace, sessionId: session.sessionId, key,
+        ...binding, workspace, sessionId: session.sessionId, key, scheduleOnly: false,
         principal: conversation.principal, kind: conversation.kind,
         channelId: conversation.channelId, conversationId: conversation.conversationId,
       })
@@ -268,39 +297,25 @@ export class TaskOrchestrator {
     task.sessionId = session.sessionId || ''
     this._save(task, { status: TASK_STATUS.RUNNING, startedAt: nowIso(this.clock) })
 
-    const timeout = new Promise(resolve => {
-      const timer = setTimeout(() => resolve(TIMEOUT), this.config.foregroundSeconds * 1000)
-      timer.unref?.()
-      this.timers.add(timer)
-      task._timeoutTimer = timer
-    })
-    let outcome
+    // Only the foreground wait is released on fork. A single completion path
+    // owns the original result, even when timeout and branch_fork race.
+    const detached = Promise.withResolvers()
+    task._detach = () => detached.resolve(task)
+    const timer = setTimeout(() => {
+      this._forkTask(task, { trigger: 'timeout' })
+        .catch(error => this.log('warn', 'timeout fork failed', errorText(error)))
+    }, this.config.foregroundSeconds * 1000)
+    timer.unref?.()
+    this.timers.add(timer)
+    task._timeoutTimer = timer
+    const completion = session.result
+      .then(result => this._completeTask(task, session, result, text))
+      .catch(error => this._finish(task, { ok: false, error: errorText(error) }))
     try {
-      outcome = await Promise.race([session.result, timeout])
-    } catch (error) {
-      return this._finish(task, { ok: false, error: errorText(error) })
+      return await Promise.race([completion, detached.promise])
+    } finally {
+      delete task._detach
     }
-    if (task._timeoutTimer) {
-      clearTimeout(task._timeoutTimer)
-      this.timers.delete(task._timeoutTimer)
-    }
-
-    if (outcome === TIMEOUT) {
-      const forked = await this._forkTask(task, { trigger: 'timeout' })
-      if (forked.activated && !forked.already) {
-        await this.channel.send(conversation, {
-          text: `${this.config.branchNotice}（Job ID: ${task.id}）`,
-        }).catch(error => this.log('warn', 'branch notice failed', errorText(error)))
-        session.result.then(result => this._completeTask(task, session, result, text)).catch(error => {
-          this._finish(task, { ok: false, error: errorText(error) })
-        })
-        return task
-      }
-      const result = await session.result
-      return this._completeTask(task, session, result, text)
-    }
-
-    return this._completeTask(task, session, outcome, text)
   }
 
   activeBranchCount(conversationKey) {
@@ -359,16 +374,25 @@ export class TaskOrchestrator {
   async _notifyDelay(task, message = '长时间任务，响应将延迟...') {
     if (task._delayNotified) return
     task._delayNotified = true
-    await this.channel.send(task.conversation, { text: message })
+    await this.send(task.conversation, { text: message })
       .catch(error => this.log('warn', 'delay notice failed', errorText(error)))
   }
 
   async _notifyBackground(task) {
     if (task._backgroundNotified) return
     task._backgroundNotified = true
-    await this.channel.send(task.conversation, {
-      text: `任务转后台处理（Job ID: ${task.id}）`,
+    await this.send(task.conversation, {
+      text: `${task.forkMode === 'new_session' ? '任务转后台处理' : this.config.branchNotice}（Job ID: ${task.id}）`,
     }).catch(error => this.log('warn', 'background notice failed', errorText(error)))
+  }
+
+  _detachTask(task) {
+    this._clearTaskTimers(task.id)
+    this._startProgress(task)
+    task._detach?.()
+    if (task.forkMode === 'new_session' || task.forkTrigger === 'timeout') {
+      void this._notifyBackground(task)
+    }
   }
 
   async _activateNewSession(task, { alias = '', trigger = 'agent' } = {}) {
@@ -389,14 +413,7 @@ export class TaskOrchestrator {
       forkTrigger: trigger,
       alias: alias || task.alias,
     })
-    const timeout = task._timeoutTimer
-    if (timeout) {
-      clearTimeout(timeout)
-      this.timers.delete(timeout)
-      task._timeoutTimer = null
-    }
-    await this._notifyBackground(task)
-    this._startProgress(task)
+    this._detachTask(task)
     return { ok: true, activated: true, fallback: 'new_session', jobId: task.id, trigger }
   }
 
@@ -454,6 +471,9 @@ export class TaskOrchestrator {
           await this._notifyDelay(latest)
           return { ok: false, activated: false, reason: 'fork_failed', jobId: latest.id, message: 'fork 没有返回子 session' }
         }
+        if (latest.status !== TASK_STATUS.RUNNING) {
+          return { ok: true, activated: false, reason: 'already_done', jobId: latest.id }
+        }
         const binding = this.store.getConversation(latest.conversationKey) || {}
         this.store.setConversation(latest.conversationKey, {
           ...binding,
@@ -469,13 +489,7 @@ export class TaskOrchestrator {
           forkTrigger: trigger,
           alias: alias || latest.alias,
         })
-        const timeout = latest._timeoutTimer
-        if (timeout) {
-          clearTimeout(timeout)
-          this.timers.delete(timeout)
-          latest._timeoutTimer = null
-        }
-        this._startProgress(latest)
+        this._detachTask(latest)
         return { ok: true, activated: true, jobId: latest.id, forkedSessionId: child, trigger }
       })
     })
@@ -487,8 +501,9 @@ export class TaskOrchestrator {
     let sessionRetried = false
     const maxCorrections = Math.max(0, Number(this.config.formatCorrectionAttempts ?? 2))
     for (let correction = 0; correction <= maxCorrections; correction += 1) {
+      if (task.status === TASK_STATUS.CANCELED) return task
       if (!current?.ok) {
-        if (task.forkedSessionId) return this._finish(task, { ok: false, error: current?.error || 'task failed' })
+        if (task.runtimeType === TASK_TYPES.BRANCH || task.status === TASK_STATUS.CANCELED) return this._finish(task, { ok: false, error: current?.error || 'task failed' })
         if (!sessionRetried && Number(this.config.sessionRetries ?? 1) > 0) {
           sessionRetried = true
           try {
@@ -512,7 +527,7 @@ export class TaskOrchestrator {
         currentSession = await currentSession.followup(FINAL_ANSWER_CORRECTION)
         current = await currentSession.result
       } catch (error) {
-        if (task.forkedSessionId) return this._finish(task, { ok: false, error: errorText(error) })
+        if (task.runtimeType === TASK_TYPES.BRANCH || task.status === TASK_STATUS.CANCELED) return this._finish(task, { ok: false, error: errorText(error) })
         if (!sessionRetried && Number(this.config.sessionRetries ?? 1) > 0) {
           sessionRetried = true
           try {
@@ -559,7 +574,7 @@ export class TaskOrchestrator {
         finishedAt: nowIso(this.clock),
         error: result?.error || 'task failed',
       })
-      await this.channel.send(task.conversation, {
+      await this.send(task.conversation, {
         text: `任务失败（Job ID: ${task.id}）：${done.error}`,
       }).catch(error => this.log('warn', 'failure notice failed', errorText(error)))
       return done
@@ -572,14 +587,14 @@ export class TaskOrchestrator {
     this.durationStats.record(done)
     if (result.answer) {
       if (!result.answer.action) return done
-      await this.channel.send(task.conversation, answerPayload(result.answer)).catch(error => {
+      await this.send(task.conversation, answerPayload(result.answer)).catch(error => {
         this.log('warn', 'final delivery failed', errorText(error))
       })
       return done
     }
     const text = String(result.text || '').trim()
     if (text) {
-      await this.channel.send(task.conversation, { text }).catch(error => {
+      await this.send(task.conversation, { text }).catch(error => {
         this.log('warn', 'final delivery failed', errorText(error))
       })
     }
@@ -595,7 +610,7 @@ export class TaskOrchestrator {
         this._clearTaskTimers(task.id)
         return
       }
-      this.channel.send(current.conversation, {
+      this.send(current.conversation, {
         text: `后台任务「${current.alias || current.id}」仍在运行（Job ID: ${current.id}）。`,
       }).catch(error => this.log('warn', 'progress failed', errorText(error)))
     }, interval)
@@ -618,7 +633,7 @@ export class TaskOrchestrator {
     }
   }
 
-  _createTask({ runtimeType, conversationKey: key, conversation, workspace, alias, messageId, command = '' }) {
+  _createTask({ runtimeType, conversationKey: key, conversation, workspace, alias, messageId, historySeq, command = '' }) {
     const task = {
       id: `task_${randomUUID()}`,
       runtimeType,
@@ -626,7 +641,7 @@ export class TaskOrchestrator {
       conversation,
       workspace,
       alias: String(alias || ''),
-      messageId: String(messageId || ''),
+      messageId: String(messageId || ''), historySeq,
       command: String(command || '').slice(0, 500),
       sessionId: '',
       status: TASK_STATUS.QUEUED,
@@ -657,36 +672,44 @@ export class TaskOrchestrator {
       const body = tasks.length
         ? tasks.map(t => `${t.id}  ${t.runtimeType}  ${t.status}`).join('\n')
         : '当前没有后台任务。'
-      await this.channel.send(conversation, { text: body })
+      await this.send(conversation, { text: body })
       return true
     }
     if (cmd === '/schedule') {
       const [, every, ...rest] = text.trim().split(/\s+/)
       const seconds = Number(every)
+      let tool = ''
+      if (rest[0] === '--tool') {
+        rest.shift()
+        tool = rest.shift() || ''
+      }
       if (!Number.isFinite(seconds) || seconds < 60 || !rest.length) {
-        await this.channel.send(conversation, { text: '用法：/schedule <秒数>=60 <任务内容>' })
+        await this.send(conversation, { text: '用法：/schedule <秒数，至少60> [--tool 脚本路径] <任务内容>' })
         return true
       }
       try {
         await this.schedule({
-          conversation,
+          conversation, tool,
           title: rest.join(' ').slice(0, 60),
           text: rest.join(' '),
           timing: { kind: 'every', every_seconds: Math.floor(seconds) },
         })
-        await this.channel.send(conversation, { text: '定时任务已创建。' })
+        await this.send(conversation, { text: '定时任务已创建。' })
       } catch (error) {
-        await this.channel.send(conversation, { text: `创建失败：${errorText(error)}` })
+        await this.send(conversation, { text: `创建失败：${errorText(error)}` })
       }
       return true
     }
     if (cmd === '/stop') {
       if (!id) {
-        await this.channel.send(conversation, { text: '用法：/stop <job-id>' })
+        await this.send(conversation, { text: '用法：/stop <job-id>' })
         return true
       }
-      try { await this.cancel(id) } catch (error) {
-        await this.channel.send(conversation, { text: `终止失败：${errorText(error)}` })
+      try {
+        if (this.status(id)?.conversationKey !== conversationKey(conversation)) throw new Error('当前会话中没有这个任务')
+        await this.cancel(id)
+      } catch (error) {
+        await this.send(conversation, { text: `终止失败：${errorText(error)}` })
       }
       return true
     }
@@ -705,7 +728,7 @@ function normalizeConversation(message) {
     kind: message.kind || 'private',
     principal: {
       id: String(message.principal?.id || message.senderId || 'anonymous'),
-      isOwner: Boolean(message.principal?.isOwner),
+      isOwner: message.kind !== 'group' && Boolean(message.principal?.isOwner),
     },
     metadata: message.metadata || {},
   }

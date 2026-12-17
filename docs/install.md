@@ -15,7 +15,7 @@ This is the administrator workflow, not end-user instructions.
 
 - A working DSH Host profile
 - Model/provider credentials
-- Optional Web UI for one-time administration
+- DSH Web and the dsh CLI on PATH
 
 ### Lark
 
@@ -40,11 +40,10 @@ im.chat.member.bot.deleted_v1
 - App ID and App Secret
 - Owner open_id values
 
-Install and configure `lark-cli`:
+Install `lark-cli`:
 
 ```bash
 npx @larksuite/cli@latest install
-lark-cli config init --app-id cli_xxx --app-secret-stdin --brand lark
 ```
 
 ### WeCom
@@ -54,109 +53,44 @@ lark-cli config init --app-id cli_xxx --app-secret-stdin --brand lark
 - Corp ID, corp secret, agent ID, callback token, EncodingAESKey
 - Server reachable by WeCom for the callback path
 
-## 2. Install a bot plugin
-
-Brand selection:
-
-```text
-brand: lark    # Lark international
-brand: feishu  # Feishu China
-```
-
-The App ID and App Secret must belong to that brand.
-
-For a local checkout:
+## 2. Install the bundle
 
 ```bash
-dsh plugin --profile bot-lark add file:/path/to/packages/bot-lark
+npm ci
+node bin/dsh-im.js install
 ```
 
-The bot package declares `dsh-task-orchestrator` as a dependency and its bundle
-patch activates both Loader rows.
+By default, `dsh-im` and `dsh-im install` install into the web profile without starting a server. Restart DSH Web. For a separate Web-based profile run `node bin/dsh-im.js start --profile im`.
+The new profile initializes its model configuration from Web on first creation.
+See [local npx installation](im-web.md).
 
-A profile has one orchestrator and may host multiple channel packages. The QQ and DingTalk
-bundles expect the orchestrator to be present already; install
-`dsh-task-orchestrator` separately for a standalone profile.
+## 3. Configure and verify
 
-## 3. Configure
+Open **IM机器人** in the Web sidebar. Use **管理** to enter platform
+credentials, configure owners and the response directory, save, then start
+the desired channel. All channels are initially off. IM follows the current
+profile's default model until you choose an override. No new provider is required.
 
-Edit:
+QQ uses the official WebSocket gateway. DingTalk uses Stream mode.
+Neither requires a public callback URL.
 
-```text
-$DSH_HOME/profiles/bot-lark/cordis.patch.yml
-```
-
-Lark settings page: App ID, App Secret, brand, owner names. The lark-cli
-credential profile and home are implementation details managed by the plugin.
-
-```yaml
-- id: bot-lark
-  name: dsh-bot-lark
-  config:
-    owners: [ou_xxx]
-    responseRoot: /srv/dsh/im-bot/web/lark
-    group:
-      privateGroups: []
-```
-
-Settings are served through the DSH Web server under `/api/im-bot/lark`,
-`/api/im-bot/wecom`, `/api/im-bot/qq`, and `/api/im-bot/dingtalk`; no extra management port is opened.
-
-Each bot row has a `responseRoot`. All conversation workspaces,
-`system_prompt.md`, and `base-env/` live below it. `base-env/` is copied into
-each newly initialized other/group workspace.
-
-Workspace settings belong to the orchestrator row:
-
-```yaml
-- id: task-orchestrator
-  name: dsh-task-orchestrator
-  config:
-    stateFile: /srv/dsh/im-bot/orchestrator.json
-    workspace:
-      mode: per_conversation
-      root: /srv/dsh/im-bot/workspaces
-      ownerPaths:
-        ou_xxx: /srv/project
-```
-
-## 4. Start and verify
-
-```bash
-dsh-bot-lark doctor
-dsh --profile bot-lark
-```
-
-Verify:
-
-1. Private message to the bot.
-2. Bot added to a group and @ mentioned.
-3. A long task sends the branch notice after the foreground timeout.
-4. `/status` and `/stop <job-id>` work.
-5. In the bot's settings section, click **Stop** and confirm the channel disconnects; click
-   **Start** to bring it back. The choice persists across a DSH restart.
-
-## 5. Commands and schedules
+## 4. Commands and schedules
 
 - `/status` lists tasks.
 - `/stop <job-id>` cancels a branch task.
 - `/schedule <seconds> <instruction>` writes a workspace `scheduled.json`; the Host launches a headless DSH process when due.
 
-QQ uses the official WebSocket gateway: install `packages/bot-qq` and ensure one task-orchestrator is active in the profile; set App ID / App Secret and owner openids in **Settings → QQ 机器人**. No public callback URL is needed.
-
-DingTalk uses Stream mode: install `packages/bot-dingtalk`, set AppKey / AppSecret / robotCode and owner staffIds in **Settings → 钉钉机器人**. No public callback URL is needed.
-
 The orchestrator exposes `branch_fork`, `branch_status`, and `branch_cancel` to agents when the DSH tools service is loaded.
 
-## 6. Branch fork capability
+## 5. Branch fork capability
 
 - Host-like profiles (`ctx.agents` + `ctx.sessions`) use native fork; no extra plugin.
 - CLI-like profiles need `dsh-cmd-starter >= 0.4.0` and the `--fork` flag in `fork.profile`.
-- `fork.required: true` (default) refuses startup when neither capability exists.
+- `fork.required: true` refuses startup when neither capability exists.
 - `fork.required: false` disables branch and keeps chat running.
 - The bot profile and fork profile must share `DSH_HOME`.
 
-## 7. Notes
+## 6. Notes
 
 - Settings are served from the DSH Web port; do not expose the Web UI to Lark users.
 - Keep App Secret in lark-cli/DSH credentials, not in source control.

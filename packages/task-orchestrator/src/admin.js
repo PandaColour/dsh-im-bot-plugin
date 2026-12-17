@@ -14,10 +14,10 @@ function sameList(left, right) {
   return left.length === right.length && left.every((item, index) => item === right[index])
 }
 
-function writeJson(file, value) {
+export function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2))
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 })
   try { fs.chmodSync(tmp, 0o600) } catch {}
   fs.renameSync(tmp, file)
 }
@@ -38,7 +38,13 @@ export class AdminServer {
     this.settings = readJson(file, defaults)
   }
 
-  get config() { return { ...this.settings } }
+  get config() {
+    const config = { ...this.settings }
+    for (const field of this.fields) {
+      if (field.type === 'password' || field.secret) delete config[field.key]
+    }
+    return config
+  }
 
   /** The channel's persisted switch plus its live running state, never throwing. */
   get state() {
@@ -63,7 +69,7 @@ export class AdminServer {
   }
 
   async _dispatch(req, res) {
-    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('cache-control', 'no-store')
     res.setHeader('access-control-allow-headers', 'content-type')
     res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS')
     if (req.method === 'OPTIONS') {
@@ -76,7 +82,7 @@ export class AdminServer {
       if (!this.resolveOwner) throw new Error('owner resolution is unavailable')
       const name = String(url.searchParams.get('name') || '').trim()
       if (!name) throw new Error('name is required')
-      const result = await this.resolveOwner(name)
+      const result = await this.resolveOwner(name, this.settings)
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, ...result }))
       return
@@ -99,7 +105,7 @@ export class AdminServer {
     }
     if (url.pathname === `${this.basePath}/config` && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, config: this.settings }))
+      res.end(JSON.stringify({ ok: true, config: this.config, fields: this.fields }))
       return
     }
     if (url.pathname === `${this.basePath}/config` && req.method === 'POST') {
@@ -109,6 +115,16 @@ export class AdminServer {
       const secretKeys = new Set(this.fields.filter(field => field.secret).map(field => field.key))
       // The switch is owned by the start/stop routes; a config save must not flip it.
       const { enabled: _enabled, ...rest } = incoming
+      if (this.fields.length) {
+        const allowed = new Set(this.fields.map(field => field.key))
+        for (const key of Object.keys(rest)) if (!allowed.has(key)) delete rest[key]
+      }
+      for (const field of this.fields) {
+        if (field.type === 'password' && !rest[field.key]) delete rest[field.key]
+        if (['owners', 'ownerNames', 'privateGroups'].includes(field.key) && field.key in rest) {
+          rest[field.key] = nameList(rest[field.key])
+        }
+      }
       const next = { ...this.settings, ...rest }
       const currentNames = nameList(this.settings.ownerNames)
       const nextNames = nameList(next.ownerNames)
@@ -116,7 +132,7 @@ export class AdminServer {
         const resolved = []
         for (const name of nextNames) {
           try {
-            resolved.push((await this.resolveOwner(name)).openId)
+            resolved.push((await this.resolveOwner(name, next)).openId)
           } catch (error) {
             throw new Error(`无法解析 owner ${JSON.stringify(name)}：${error instanceof Error ? error.message : String(error)}`)
           }
@@ -129,11 +145,10 @@ export class AdminServer {
       }
       const persisted = { ...next }
       for (const key of secretKeys) delete persisted[key]
+      if (this.onSave) await this.onSave(next)
       writeJson(this.file, persisted)
       this.settings = persisted
-      if (this.onSave) await this.onSave(next)
-      const safe = { ...next }
-      for (const key of secretKeys) delete safe[key]
+      const safe = this.config
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, config: safe, restartRequired: true }))
       return
@@ -150,7 +165,7 @@ export function registerAdminRoutes(webServer, admin) {
   const disposers = []
   for (const suffix of ['/config', '/resolve-owner', '/state', '/stop', '/start']) {
     disposers.push(webServer.register({
-      kind: 'exact',
+      kind: 'exact', auth: 'required',
       path: `${admin.basePath}${suffix}`,
       handler: (req, res) => admin._handle(req, res),
     }))

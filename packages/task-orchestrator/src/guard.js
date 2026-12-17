@@ -38,13 +38,15 @@ function looksPath(value) {
 }
 
 function makePolicy(hub, exec) {
-  const cwd = path.resolve(exec?.agent?.session?.meta?.cwd || exec?.agent?.session?.cwd || '')
+  const session = exec?.agent?.session
+  const cwd = session?.header?.cwd || session?.meta?.cwd || session?.cwd
   if (!cwd) return null
   let root = ''
   try { root = fs.readFileSync(path.join(cwd, '.im-bot-root'), 'utf8').trim() } catch { return null }
   if (!root) return null
   const conversation = hub.conversationForSession(exec?.agent?.id)
-  if (conversation?.principal?.isOwner) return null
+  if (!conversation) return null
+  if (conversation.kind !== 'group' && conversation.principal?.isOwner) return null
   const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
   return {
     cwd: realish(cwd),

@@ -126,8 +126,10 @@ At startup the orchestrator detects the runtime:
 
 A fork copies the last completed turn prefix. A continues the current task;
 B becomes the next-turn active session. Up to five active branches are allowed
-per conversation. Branch jobs feed duration stats; a fresh headless session
-performs LLM classification at the 10/50 branch milestones.
+per conversation. A read-only headless session classifies successful branch
+jobs at 10 completions and each subsequent multiple of 50. It receives the
+prior conclusion, newly completed jobs and their pre-trigger chat context.
+Each workspace report uses up to 50 successful jobs ordered by start time.
 
 ## Read guard
 

@@ -1,0 +1,389 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-im',
+  factory(require) {
+    const React = require('react')
+    const { createElement: h, useState, useEffect } = React
+    const channels = [
+      ['lark', 'Lark / 飞书', '#3370ff', 'M3 5l17 3-8 5-2 7z M3 5l9 8'],
+      ['wecom', '企业微信', '#18a562', 'M4 16a7 7 0 1 1 3 2l-4 1z M8 11l3 3 6-7'],
+      ['dingtalk', '钉钉', '#168aff', 'M4 4l16 4-5 6h2l-7 7 2-6H8L6 12l7 1-7-5 9 2z'],
+      ['qq', 'QQ', '#283447', 'M7 9a5 5 0 0 1 10 0v2c5 7 2 6 0 5 0 4-10 4-10 0-2 1-5 2 0-5z M7 11h10 M10 8v.5 M14 8v.5'],
+    ]
+    const titles = {
+      brand: '平台', appId: 'App ID', appKey: 'AppKey / Client ID', clientSecret: 'App Secret',
+      appSecret: 'App Secret', robotCode: 'Robot Code', corpId: '企业 ID', agentId: '应用 Agent ID',
+      token: '回调 Token', encodingAESKey: '回调 EncodingAESKey', corpSecret: '应用 Secret',
+      ownerNames: '管理员姓名', owners: '管理员 ID', privateGroups: '免 @ 群 ID', groupReplyOn: '群聊响应方式',
+      responseRoot: '响应根目录', larkCli: 'lark-cli 路径', host: '回调监听地址', port: '回调端口', path: '回调路径',
+      apiBase: 'API 地址', tokenUrl: 'Token 地址', debug: '调试模式',
+    }
+    const css = `
+    .im-shell{height:100%;width:100%;overflow:auto;container-type:inline-size;color:var(--dsw-alias-label-primary);--ib-line:color-mix(in srgb,currentColor 12%,transparent);--ib-bg:color-mix(in srgb,currentColor 3.5%,transparent);--ib-blue:var(--dsw-alias-brand-primary-normal,#3975f6)}
+    .im-body{max-width:960px;margin:auto;padding:clamp(26px,5vw,64px) clamp(18px,4vw,52px);font-size:14px;line-height:1.55}
+    .im-body *{box-sizing:border-box}
+    .im-body h1,.im-body h2,.im-body p{margin:0}
+    .im-body h1{font-size:25px;font-weight:600;letter-spacing:-.6px}
+    .im-body h2{font-size:16px;font-weight:600}
+    .im-body .muted,.im-body small{color:var(--dsw-alias-label-secondary,#80858e);font-size:13px}
+    .im-body button,.im-body :is(select,input,textarea){font:inherit;color:inherit;border:1px solid var(--ib-line);border-radius:10px;background:transparent;padding:8px 12px}
+    .im-body :is(button,select){cursor:pointer}
+    .im-body button{font-size:13px;line-height:18px;display:inline-flex;align-items:center;gap:6px;justify-content:center}
+    .im-body button:not(:disabled):hover{background:var(--ib-bg)}
+    .im-body button:disabled{opacity:.48;cursor:default}
+    .im-body .plain{border:none;background:none;padding:7px}
+    .im-body .primary{background:#366cf6;color:white;border-color:transparent;padding:9px 19px}
+    .im-body .primary:not(:disabled):hover{background:#2459df}
+    .im-body .row,.im-body .title,.im-body .line,.im-body .controls{display:flex;align-items:center;gap:12px}
+    .im-body .title{justify-content:space-between;flex-wrap:wrap}
+    .im-body .line{margin:25px 0 35px;padding:20px 22px;border-radius:16px;background:var(--ib-bg);justify-content:space-between;flex-wrap:wrap}
+    .im-body .line strong{display:block;font-weight:550;margin-bottom:2px}
+    .im-body .picker{padding:9px 12px;max-width:100%;font-size:14px;background:var(--dsw-alias-bg-base,transparent)}
+    .im-body .picker>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .im-body .grid{display:grid;grid-template-columns:minmax(134px,1fr) 100px minmax(150px,1.5fr) 135px;align-items:center;gap:10px;min-height:78px;border-bottom:1px solid var(--ib-line)}
+    .im-body .head{min-height:42px;margin-top:11px}
+    .im-body .grid>:last-child{justify-self:end}
+    .im-body .grid .picker{justify-self:start;border:0;padding:7px 0;font-size:13px}
+    .im-body .grid .picker:hover{color:var(--ib-blue)}
+    .im-body .logo{border-radius:10px;width:34px;height:34px;display:grid;place-items:center;color:#fff;flex-shrink:0}
+    .im-body .dot{display:inline-block;background:#a0a6b1;width:7px;height:7px;border-radius:50%;margin-right:8px;vertical-align:2px}
+    .im-body .live{background:#14b566}
+    .im-body .error{color:#da4949;overflow-wrap:anywhere}
+    .im-body .notice{margin-top:14px;font-size:13px}
+    .im-body .form{max-width:760px;margin:22px 0}
+    .im-body .field{display:flex;flex-direction:column;gap:7px;font-size:13px;margin-bottom:18px}
+    .im-body .field :is(input,select,textarea){width:100%;min-width:0;font-size:14px}
+    .im-body .field textarea{resize:vertical}
+    .im-body .field :is(input,select,textarea):focus{outline:2px solid #528bff75}
+    .im-body details{margin:22px 0;border-top:1px solid var(--ib-line);padding-top:15px}
+    .im-body summary{cursor:pointer;margin-bottom:15px}
+    .im-body .back{margin-bottom:18px}
+    .im-body .mask{position:fixed;inset:0;display:grid;place-items:center;z-index:900;background:#0004}
+    .im-body .dialog{width:min(418px,92vw);max-height:88vh;overflow:auto;border-radius:20px;padding:24px;background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 15px 58px #0002}
+    .im-body .dialog .field{margin:17px 0}
+    .im-body .controls{justify-content:flex-end;margin-top:22px}
+    .im-body .inherit{display:flex;align-items:center;gap:8px;margin:19px 0;font-size:14px}
+    .im-body .inherit input{accent-color:#3975f6}
+    @container(max-width:620px){.im-body .grid{grid-template-columns:1fr auto auto;min-height:88px;padding:12px 0;gap:6px}.im-body .grid .picker{grid-row:2;grid-column:1/4;max-width:95%}.im-body .head{display:none}.im-body .logo{width:26px;height:26px;border-radius:8px}.im-body .row{gap:6px}.im-body .line{padding:14px}.im-body .title{gap:8px}}
+    .im-body .actions{display:flex;align-items:center;gap:10px;white-space:nowrap}
+    .im-body .actions .plain{padding:7px 2px;color:var(--ib-blue)}
+    .im-body .filters{display:flex;gap:5px;margin:21px 0 16px;flex-wrap:wrap}
+    .im-body .filters button{border:0;padding:8px 12px}
+    .im-body .filters [aria-pressed=true],.im-body .thread[aria-current=true]{background:color-mix(in srgb,var(--ib-blue) 9%,transparent)}
+    .im-body .filters [aria-pressed=true]{color:var(--ib-blue);font-weight:550}
+    .im-body .history{display:grid;grid-template-columns:30% 1fr;border:1px solid var(--ib-line);border-radius:16px;overflow:hidden;height:clamp(350px,calc(100dvh - 290px),820px)}
+    .im-body .inbox,.im-body .timeline{overflow:auto;min-width:0;overscroll-behavior:contain}
+    .im-body .inbox{border-right:1px solid var(--ib-line);padding:7px}
+    .im-body .thread{width:100%;display:block;text-align:left;border:0;padding:12px;line-height:1.6}
+    .im-body .thread+.thread{margin-top:3px}
+    .im-body .thread strong,.im-body .ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+    .im-body .thread strong{font-weight:550;font-size:14px;margin:4px 0}
+    .im-body .thread small{display:flex;justify-content:space-between;gap:6px;font-size:12px}
+    .im-body .reader{display:flex;flex-direction:column;min-width:0;min-height:0}
+    .im-body .reader header{padding:14px 20px;border-bottom:1px solid var(--ib-line);display:flex;align-items:center;gap:12px}
+    .im-body .reader header small{white-space:nowrap;flex-shrink:0}
+    .im-body .timeline{padding:0 20px 16px;overflow-anchor:none}
+    .im-body .message{display:flex;flex-direction:column;align-items:flex-start;margin-top:18px;gap:5px}
+    .im-body .message.bot{align-items:flex-end}
+    .im-body .message small{overflow-wrap:anywhere;font-size:12px}
+    .im-body .message p{max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 15px;background:var(--ib-bg);border-radius:4px 14px 14px}
+    .im-body .message.bot p{border-radius:14px 4px 14px 14px;background:color-mix(in srgb,var(--ib-blue) 10%,transparent)}
+    .im-body .empty{display:grid;place-content:center;gap:8px;text-align:center;padding:26px;min-height:185px;overflow-wrap:anywhere}
+    .im-body .more{margin:9px auto;display:block;color:var(--ib-blue)}
+    .im-body .mobile-back{display:none}
+    @container(max-width:700px){
+      .im-body .history{display:flex;height:max(345px,calc(100dvh - 235px))}
+      .im-body .history>:is(.inbox,.reader){width:100%;border:0}
+      .im-body .history:not(.reading) .reader,.im-body .history.reading .inbox{display:none}
+      .im-body .mobile-back{display:inline-flex;white-space:nowrap}
+      .im-body .filters button{padding:7px}
+      .im-body .reader header{padding:9px;gap:6px}
+      .im-body .timeline{padding:0 12px 12px}
+    }
+    @container(max-width:430px){
+      .im-body .grid{grid-template-columns:1fr auto}
+      .im-body .grid .picker{grid-column:1}
+      .im-body .grid .actions{grid-row:2;grid-column:2}
+    }
+    `
+    function icon(d, size = 16) {
+      return h('svg', { width:size, height:size, viewBox:'0 0 24 24', stroke:'currentColor', strokeWidth:1.7,
+        strokeLinecap:'round', strokeLinejoin:'round', fill:'none', 'aria-hidden':true }, h('path',{d}))
+    }
+    function RobotIcon({ size }) {
+      return icon('M12 6V3H9M2 12v3m20-3v3M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM9 11v2m6-2v2M10 16h4', size)
+    }
+    const button = (text, onClick, props={}) => h('button',{type:'button',onClick,...props},text)
+    const api = async (url, body) => {
+      const res = await fetch('/api/im-bot/'+url, body === undefined ? {cache:'no-store'} : {
+        method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body),
+      })
+      const data = await res.json()
+      if (!res.ok || !data.ok) throw new Error(data.error || '请求失败')
+      return data
+    }
+    const same = (a,b) => a && b && a.model===b.model && a.provider===b.provider
+    function effective(data, scope) {
+      return data.overrides[scope] || data.overrides.default || data.web
+    }
+    function modelLabel(data, current) {
+      if (!current || !data.models.length) return '未选择模型'
+      const m = data.models.find(item => same(current,item))
+      if (!m) return current.model+'（不可用）'
+      const effort = current.reasoningEffort ?? m.defaultEffort
+      const name = m.efforts.find(e=>e.id===effort)?.name || effort
+      return [m.name,name].filter(Boolean).join(' · ')
+    }
+    function Picker({data,scope,open}) {
+      if (!data) return h('small',null,'模型目录不可用')
+      const inherited = !data.overrides[scope]
+      const route = effective(data,scope)
+      const label = inherited && scope!=='default' ? '跟随 IM 默认' : modelLabel(data,route)
+      return h('button',{className:'picker',type:'button',onClick:()=>open(scope),title:modelLabel(data,route),
+        'aria-label':(channels.find(c=>c[0]===scope)?.[1] || 'IM 默认')+' 模型与思考强度'},
+        h('span',null,label),icon('M6 9l6 6 6-6',14))
+    }
+
+    function ModelEditor({data,scope,close,saved}) {
+      const inherited = scope==='default' ? data.web : effective(data,'default')
+      const [follow,setFollow] = useState(!data.overrides[scope])
+      const [route,setRoute] = useState(effective(data,scope))
+      const [saving,busy] = useState(false)
+      const [error,fail] = useState('')
+      const index = data.models.findIndex(item=>same(item,route))
+      const model = data.models[index]
+      const label = channels.find(c=>c[0]===scope)?.[1] || 'IM 默认'
+      const submit = async () => {
+        busy(true)
+        try {
+          const selection = follow ? null : {provider:route.provider,model:route.model,reasoningEffort:route.reasoningEffort}
+          saved(await api('models',{scope,selection}))
+        } catch (e) {fail(e.message);busy(false)}
+      }
+      return h('div',{className:'mask',onMouseDown:e=>{if(e.target===e.currentTarget&&!saving)close()},
+        onKeyDown:e=>{if(e.key==='Escape'&&!saving)close()}},
+        h('section',{className:'dialog',role:'dialog','aria-modal':true,'aria-label':label+'模型'},
+          h('h2',null,label+'模型'),
+          h('label',{className:'inherit'},h('input',{type:'checkbox',checked:follow,autoFocus:true,onChange:e=>setFollow(e.target.checked)}),
+            scope==='default'?'跟随 Web 默认模型':'跟随 IM 默认模型'),
+          follow ? h('p',{className:'muted'},modelLabel(data,inherited)) : h(React.Fragment,null,
+            h('label',{className:'field'},'模型',h('select',{value:index,onChange:e=>{
+              const m=data.models[Number(e.target.value)]
+              setRoute({provider:m.provider,model:m.model,reasoningEffort:m.defaultEffort})
+            }}, index<0 && h('option',{value:-1,disabled:true},'请选择模型'),
+            data.models.map((m,i)=>h('option',{value:i,key:i},
+              data.models.some(other=>other!==m && other.name===m.name) ? m.name+' · '+(m.source || m.provider) : m.name)))),
+            model?.efforts.length>0 && h('label',{className:'field'},'思考强度',
+              h('select',{value:route.reasoningEffort ?? model.defaultEffort ?? '',onChange:e=>setRoute({...route,reasoningEffort:e.target.value||undefined})},
+                !model.defaultEffort && h('option',{value:''},'模型默认'),
+                model.efforts.map(e=>h('option',{key:e.id,value:e.id},e.name))))),
+          h('p',{className:'muted',style:{marginTop:16}},data.models.length?'从下一条消息开始生效，当前任务继续使用原模型。':'请先在 Web 设置中配置可用模型。'),
+          error && h('p',{className:'error notice',role:'alert'},error),
+          h('div',{className:'controls'},button('取消',close,{disabled:saving}),button(saving?'保存中…':'保存',submit,{className:'primary',disabled:saving||(!follow&&!model)}))))
+    }
+
+    function BotForm({channel,state,refresh,back}) {
+      const [id,title] = channel
+      const [fields,setFields] = useState([])
+      const [config,set] = useState({})
+      const [saving,busy] = useState(false)
+      const [error,fail] = useState('')
+      const [notice,notify] = useState('')
+      useEffect(()=>{
+        api(id+'/config').then(data=>{setFields(data.fields);set(data.config)}).catch(e=>fail(e.message))
+      },[id])
+      const perform = async action => {
+        busy(true);fail('');notify('')
+        try {
+          if(action==='config'){
+            const body = {}
+            for (const {key,type} of fields) {
+              if(type==='password' && !config[key]) continue
+              body[key] = type==='number' ? Number(config[key]) : config[key]
+            }
+            const next = await api(id+'/config',body)
+            set(next.config)
+            notify(state?.enabled?'配置已更新。':'配置已保存，可以启动机器人。')
+          } else {
+            await api(id+'/'+action,{})
+            notify(action==='start'?'机器人已启动。':'机器人已关闭。')
+          }
+        } catch(e) {fail(e.message)}
+        finally {await refresh();busy(false)}
+      }
+      function field({key,label,type,options}) {
+        const props = {
+          name:key, value:Array.isArray(config[key])?config[key].join(', '):config[key]??'',
+          onChange:e=>set({...config,[key]:e.target.value}),
+        }
+        return h('label',{className:'field',key},id==='lark' && key==='ownerNames' ? label : titles[key]||label,
+          type==='textarea'?h('textarea',{...props,rows:2,placeholder:'多项用英文逗号分隔'}):
+          type==='select'?h('select',props,options.map(o=>h('option',{value:o.value,key:o.value},
+            ({mention:'仅 @ 机器人时回复',all:'回复所有群消息'})[o.value]||o.label))):
+          h('input',{...props,type,autoComplete:type==='password'?'new-password':'off',
+            placeholder:type==='password'?'首次配置时填写，留空保留已保存的凭据':''}))
+      }
+      const advanced = f=>['responseRoot','larkCli','apiBase','tokenUrl','host','port','path'].includes(f.key)
+      return h(React.Fragment,null,
+        button('‹  返回机器人列表',back,{className:'plain muted back',disabled:saving}),
+        h('div',{className:'title'},h('h1',null,title+' 机器人'),
+          button(state?.enabled?'关闭机器人':'启动机器人',()=>perform(state?.enabled?'stop':'start'),{disabled:saving||!state})),
+        h('form',{className:'form',onSubmit:e=>{e.preventDefault();perform('config')}},
+          fields.filter(f=>!advanced(f)).map(field),
+          fields.some(advanced)&&h('details',null,h('summary',null,'高级设置'),fields.filter(advanced).map(field)),
+          fields.length>0&&h('button',{type:'submit',className:'primary',disabled:saving},saving?'处理中…':'保存配置'),
+          error && h('p',{className:'notice error',role:'alert'},error),
+          notice && h('p',{className:'notice muted',role:'status'},notice)))
+    }
+
+    const categories = { '':'全部', owner:'Owner 私聊', other:'其他私聊', group:'群聊' }
+    const when = (time,short=false) => {
+      const d = new Date(time)
+      const clock = d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
+      if (!short) return d.toLocaleDateString('zh-CN')+' '+clock
+      return d.toDateString()===new Date().toDateString()?clock:(d.getMonth()+1)+'/'+d.getDate()
+    }
+
+    // Each thread/filter mounts a fresh page. Late replies stay in the old component.
+    function useHistory(channel,params) {
+      const [rows,setRows] = useState([])
+      const [next,setNext] = useState(null)
+      const [loading,setLoading] = useState(true)
+      const [error,fail] = useState('')
+      const scroll = React.useRef(null)
+      const anchor = React.useRef(0)
+      async function load(before) {
+        setLoading(true)
+        fail('')
+        try {
+          const query = new URLSearchParams({channel,...params})
+          if(before) query.set('before',before)
+          const data = await api('history?'+query)
+          if (params.thread && before && scroll.current) {
+            anchor.current = scroll.current.scrollHeight - scroll.current.scrollTop
+          }
+          setNext(data.next)
+          setRows(old => {
+            if (!before) return data.messages || data.threads
+            return params.thread ? [...data.messages,...old] : [...old,...data.threads]
+          })
+        } catch(e) { fail(e.message) }
+        finally { setLoading(false) }
+      }
+      useEffect(()=>{load()},[])
+      React.useLayoutEffect(()=>{
+        if(params.thread && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight - anchor.current
+      },[rows])
+      const control = error ? h('div',{className:'empty error',role:'alert'},error,button('重试',()=>load(next))) :
+        next ? button(loading?'读取中…':params.thread?'查看更早消息':'更多会话',()=>load(next),
+          {className:'plain more',disabled:loading}) :
+          loading ? h('div',{className:'empty muted'},'读取中…') : null
+      return {rows,scroll,control}
+    }
+
+    function Transcript({channel,entry,back}) {
+      const {rows,scroll,control} = useHistory(channel,{thread:entry.thread})
+      return h('section',{className:'reader'},
+        h('header',null,button('‹ 会话',back,{className:'plain mobile-back'}),
+          h('strong',{className:'ellipsis',title:entry.peer},entry.title||entry.peer),
+          h('small',null,categories[entry.kind]+' · '+entry.total+' 条')),
+        h('div',{className:'timeline',ref:scroll},control,
+          !control&&!rows.length&&h('div',{className:'empty muted'},'该会话暂无消息'),
+          rows.map(m=>h('div',{className:'message '+m.role,key:m.seq},
+            h('small',{title:m.sender},m.role==='bot'?'机器人':m.name||m.sender,' · ',when(m.time),
+              m.state==='edited'?' · 已编辑':''),
+            m.state==='recalled'?h('small',null,'消息已撤回'):h('p',{dir:'auto'},m.text)))))
+    }
+
+    function Inbox({channel,kind,selection,choose}) {
+      const {rows,control} = useHistory(channel,{kind})
+      const selected = rows.find(row=>row.thread===selection)
+      const current = selected || rows[0]
+      if (!rows.length) return control || h('div',{className:'empty'},
+        h('strong',null,kind?'暂无'+categories[kind]+'记录':'暂无聊天记录'),
+        h('small',null,'机器人收到消息后，会在这里显示对话。'))
+      return h('div',{className:'history'+(selected?' reading':'')},
+        h('nav',{className:'inbox','aria-label':'会话列表'},
+          rows.map(item=>button(h(React.Fragment,null,
+            h('small',null,categories[item.kind],h('time',null,when(item.time,true))),
+            h('strong',null,item.title||item.peer),
+            h('span',{className:'ellipsis muted'},item.state==='recalled'?'消息已撤回':item.preview)),
+            ()=>choose(item.thread),{key:item.thread,className:'thread',title:item.peer,'aria-current':item===current})),
+          control),
+        h(Transcript,{channel,entry:current,back:()=>choose(null),key:current.thread+(selected?'open':'')}))
+    }
+
+    function History({channel:[id,title],back}) {
+      const [kind,filter] = useState('')
+      const [revision,refresh] = useState(0)
+      const [selection,choose] = useState(null)
+      return h(React.Fragment,null,
+        button('‹  返回机器人列表',back,{className:'plain muted back'}),
+        h('div',{className:'title'},h('h1',null,title+' · 聊天记录'),
+          button('刷新',()=>refresh(revision+1),{className:'plain muted'})),
+        h('div',{className:'filters'},Object.entries(categories).map(([key,label])=>
+          button(label,()=>{filter(key);choose(null)},{key,'aria-pressed':kind===key}))),
+        h(Inbox,{channel:id,kind,selection,choose,key:kind+revision}))
+    }
+
+    function Page() {
+      const [data,update] = useState(null)
+      const [error,fail] = useState('')
+      const [states,setStates] = useState({})
+      const [scope,edit] = useState(null)
+      const [detail,show] = useState(null)
+      const [history,view] = useState(null)
+      const [loading,load] = useState(true)
+      async function refresh() {
+        load(true)
+        try {
+          const fresh = await Promise.all(channels.map(async ([id])=>{
+            try {return [id,await api(id+'/state')]} catch {return [id,null]}
+          }))
+          setStates(Object.fromEntries(fresh))
+          update(await api('models'))
+          fail('')
+        } catch(e) {fail(e.message)}
+        finally {load(false)}
+      }
+      useEffect(()=>{refresh()},[])
+      return h('div',{className:'im-shell'},h('style',null,css),h('div',{className:'im-body'},
+        history ? h(History,{channel:history,back:()=>view(null)}) :
+        detail ? h(BotForm,{channel:detail,state:states[detail[0]],refresh,back:()=>show(null)}) :
+        h(React.Fragment,null,
+          h('div',{className:'title'},h('h1',null,'IM机器人'),
+            button(loading?'读取中…':'刷新',refresh,{disabled:loading,className:'plain muted'})),
+          h('div',{className:'line'},
+            h('div',null,h('strong',null,'IM 默认模型'),
+              h('small',null,data?.overrides.default?'仅用于 IM，不影响 Web 对话':'跟随 Web 默认模型和思考强度')),
+            !data&&loading?h('small',null,'读取中…'):h(Picker,{data,scope:'default',open:edit})),
+          error && h('p',{className:'error',role:'alert'},error),
+          data?.failures>0 && h('p',{className:'muted'},'部分模型暂时无法读取，请稍后刷新。'),
+          h('h2',null,'机器人管理'),
+          h('div',{className:'grid head muted'},...['平台','状态','模型与思考强度','操作'].map(s=>h('span',{key:s},s))),
+          channels.map(channel=>{
+            const [id,title,color,d] = channel
+            const status = states[id]
+            return h('div',{className:'grid',key:id},
+              h('div',{className:'row'},h('span',{className:'logo',style:{background:color}},icon(d,22)),title),
+              h('span',{className:'muted'},h('i',{className:'dot'+(status?.running?' live':'')}),
+                !status?(loading?'读取中':'不可用'):status.running?'运行中':status.enabled?'未运行':'已关闭'),
+              h(Picker,{data,scope:id,open:edit}),
+              h('div',{className:'actions'},
+                button('聊天记录',()=>view(channel),{className:'plain','aria-label':title+' 聊天记录'}),
+                button('管理',()=>show(channel),{disabled:!status,'aria-label':'管理 '+title})))
+          }),
+          scope&&h(ModelEditor,{data,scope,close:()=>edit(null),saved:next=>{update(next);edit(null)}})
+        )))
+    }
+
+    return {
+      inject:['slots'],
+      apply(ctx) {
+        ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:'im-bots'},Page))
+        ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({
+          name:'sidebar.panellist',id:'im-bots',order:-10,label:()=> 'IM机器人',
+        },RobotIcon))
+      },
+    }
+  },
+})

@@ -14,20 +14,12 @@ DeepSeek Harness IM bot plugins for Lark/Feishu, WeCom, QQ, and DingTalk.
   are mounted on a specific Agent or conversation.
 - IM-only behavior does not leak into native DSH Web Agents.
 
-## Packages
+## Web integration
 
-| Package | Role |
-|---|---|
-| `dsh-bot-lark` | Lark/Feishu channel, DSH Web settings, setup CLI |
-| `dsh-bot-wecom` | WeCom channel, DSH Web settings, setup CLI |
-| `dsh-bot-qq` | QQ official bot WebSocket channel, DSH Web settings |
-| `dsh-bot-dingtalk` | DingTalk Stream bot channel, DSH Web settings |
-| `dsh-task-orchestrator` | Channel-neutral session/task state machine |
-
-A Lark or WeCom bot package activates `dsh-task-orchestrator`. QQ and DingTalk
-bundles expect one orchestrator to be active in the profile; a standalone
-profile for either must install `dsh-task-orchestrator` separately. One profile
-has one orchestrator, but may host multiple channel packages.
+One `dsh-im` package adds **IM机器人** to the Web sidebar. It includes all four
+channels and one task orchestrator. Each channel can follow the IM default
+or override its model and reasoning effort. By default, IM follows Web.
+Use Web settings for credentials and provider configuration.
 
 ## Current capabilities
 
@@ -71,10 +63,11 @@ QQ and DingTalk currently send text; rich-media upload is not implemented.
 ## Quick start
 
 ```bash
+npm ci
 npm test
-npm run release:prepare
-dsh plugin --profile web add file:/absolute/path/to/packages/bot-lark
+node bin/dsh-im.js install
 ```
 
-See [docs/install.md](docs/install.md) for prerequisites and initialization.
-See [docs/architecture.md](docs/architecture.md) for boundaries.
+By default, `dsh-im` and `dsh-im install` install into the web profile without starting a server. Restart DSH Web. To run a separate Web-based profile instead, use
+`node bin/dsh-im.js start --profile im` (port 3090). See [installation](docs/install.md)
+and [architecture](docs/architecture.md).

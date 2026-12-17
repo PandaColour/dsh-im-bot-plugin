@@ -69,3 +69,163 @@ test('scheduler ticks counter, runs headless dsh and sends final answer', async 
   const left = JSON.parse(fs.readFileSync(path.join(workspace, 'scheduled.json'), 'utf8'))
   assert.equal(left.tasks.length, 0)
 })
+
+function fixture(t, options = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'im-pool-'))
+  const store = new MemoryStore()
+  const jobs = []
+  const replies = []
+  const hub = new TaskHub({
+    runtime: {}, store, workspaces: new WorkspaceManager({ root }),
+  })
+  const scheduler = new ScheduleManager(hub, {
+    run(input) {
+      const job = { ...Promise.withResolvers(), input }
+      jobs.push(job)
+      return job.promise
+    },
+    ...options,
+  })
+  hub.scheduler = scheduler
+  const bot = hub.forChannel({ id: 'test', owners: new Set(), async send(_, p) { replies.push(p.text) } })
+  const chat = { channelId: 'test', conversationId: 'chat', kind: 'private', principal: { id: 'u', isOwner: false } }
+  const conversation = { ...chat, workspace: path.join(root, 'test', 'chat'), key: 'test:chat' }
+  fs.mkdirSync(conversation.workspace, { recursive: true })
+  t.after(() => {
+    scheduler.stop()
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+  return { store, jobs, replies, bot, scheduler, chat, conversation }
+}
+
+const done = { ok: true, text: '{"action":false,"reply_text":""}' }
+const settle = () => new Promise(resolve => setImmediate(resolve))
+
+test('first /schedule is discoverable and leaves first_chat for the first normal turn', async t => {
+  const { bot, chat, jobs, scheduler, conversation, store } = fixture(t)
+  await bot.handleIncoming({ ...chat, messageId: 's', text: '/schedule 60 --tool monitor.mjs 检查状态' })
+  await scheduler.tick()
+  assert.equal(jobs.length, 1)
+  const [task] = scheduler.list(conversation)
+  assert.equal(task.tool, 'monitor.mjs')
+  assert.equal(task.command, '检查状态')
+  assert.match(jobs[0].input.prompt, /monitor\.mjs/)
+  assert.match(jobs[0].input.prompt, /按需|根据需要/)
+  assert.equal(jobs[0].input.permissionMode, 'workspace-write')
+  jobs[0].resolve(done)
+  await settle()
+  const events = []
+  bot.events = { dispatch: e => events.push(e) }
+  bot.runtime.start = async () => ({ sessionId: 'session', result: Promise.resolve(done) })
+  await bot.handleIncoming({ ...chat, messageId: 'hi', text: 'hi' })
+  await bot.handleIncoming({ ...chat, messageId: 's2', text: '/schedule 60 check' })
+  assert.equal(events.length, 1)
+  assert.equal(store.getConversation(conversation.key).sessionId, 'session')
+})
+
+test('bounded FIFO skips running and queued jobs, counts actual starts and rechecks removed jobs', async t => {
+  const { jobs, scheduler, conversation, store } = fixture(t, { concurrency: 2 })
+  store.setConversation(conversation.key, conversation)
+  const tasks = Array.from({ length: 5 }, (_, i) => scheduler.add({ conversation, text: 'job-' + i }))
+  await scheduler.tick()
+  assert.equal(jobs.length, 2)
+  const first = scheduler.list(conversation)
+  assert.deepEqual(first.map(t => t.fire_count), [1, 1, 0, 0, 0])
+  await scheduler.tick()
+  assert.deepEqual(scheduler.list(conversation), first)
+  scheduler.remove(conversation, tasks[2].id)
+  jobs[1].resolve(done)
+  await settle()
+  assert.equal(jobs.length, 3)
+  assert.match(jobs[2].input.prompt, /job-3/)
+  jobs[2].resolve(done)
+  await settle()
+  assert.equal(jobs.length, 4)
+  jobs[0].resolve(done)
+  jobs[3].resolve(done)
+  await settle()
+  assert.deepEqual(scheduler.list(conversation).map(t => t.fire_count), [1, 1, 1, 1])
+  await scheduler.tick()
+  assert.equal(jobs.length, 6)
+})
+
+test('once survives DSH failure, retries on next tick and is removed only on success', async t => {
+  const { scheduler, conversation, store, jobs } = fixture(t)
+  store.setConversation(conversation.key, conversation)
+  scheduler.add({ conversation, text: 'once', timing: { kind: 'once' } })
+  await scheduler.tick()
+  jobs[0].resolve({ ok: false, error: 'offline' })
+  await settle()
+  assert.equal(scheduler.list(conversation).length, 1)
+  await scheduler.tick()
+  assert.equal(jobs.length, 2)
+  jobs[1].resolve(done)
+  await settle()
+  assert.deepEqual(scheduler.list(conversation), [])
+})
+
+test('disabled transport pauses ticks and a removed owner cannot run with owner permissions', async t => {
+  const { scheduler, conversation, store, bot, jobs } = fixture(t)
+  conversation.principal.isOwner = true
+  store.setConversation(conversation.key, conversation)
+  scheduler.add({ conversation, text: 'private task' })
+  bot.channel.running = false
+  await scheduler.tick()
+  assert.equal(jobs.length, 0)
+  bot.channel.running = true
+  await scheduler.tick()
+  assert.equal(jobs[0].input.permissionMode, 'workspace-write')
+  jobs[0].resolve(done)
+  await settle()
+})
+
+test('CLI and scheduler respect the same cross-process workspace lock', async t => {
+  const { scheduler, conversation, bot } = fixture(t)
+  const { DatabaseSync } = await import('node:sqlite')
+  const { spawn } = await import('node:child_process')
+  const { once } = await import('node:events')
+  const cwd = await bot.workspaces.ensure(conversation)
+  const lock = new DatabaseSync(path.join(cwd, '.scheduled.lock'))
+  lock.exec('BEGIN IMMEDIATE')
+  const cli = spawn(process.execPath, ['.lark_schedule_cli.js', 'add', '--type', 'cycle', '--count', '1', '--command', 'collect', '--tool', 'a.js'], { cwd })
+  const finished = once(cli, 'exit')
+  try {
+    assert.throws(() => scheduler.add({ conversation, text: 'concurrent' }), /locked|忙/)
+    assert.equal(cli.exitCode, null)
+  } finally {
+    lock.close()
+  }
+  assert.equal((await finished)[0], 0)
+  assert.equal(scheduler.list(conversation)[0].tool, 'a.js')
+})
+
+test('once stops retrying after three failures, preserving the task for inspection', async t => {
+  const { scheduler, conversation, store, jobs } = fixture(t)
+  store.setConversation(conversation.key, conversation)
+  scheduler.add({ conversation, text: 'once', timing: { kind: 'once' } })
+  for (let i = 0; i < 3; i++) {
+    await scheduler.tick()
+    assert.equal(jobs.length, i + 1)
+    jobs[i].reject(new Error('unavailable'))
+    await settle()
+  }
+  await scheduler.tick()
+  assert.equal(jobs.length, 3)
+  assert.equal(scheduler.list(conversation)[0].enabled, false)
+})
+
+test('cycle countdown continues while DSH runs, without counting skipped starts', async t => {
+  const { jobs, scheduler, conversation, store } = fixture(t)
+  store.setConversation(conversation.key, conversation)
+  scheduler.add({ conversation, text: 'every two', timing: { kind: 'every', every_seconds: 120 } })
+  await scheduler.tick()
+  await scheduler.tick()
+  assert.equal(jobs.length, 1)
+  await scheduler.tick()
+  jobs[0].resolve(done)
+  await settle()
+  await scheduler.tick()
+  assert.equal(jobs.length, 2)
+  jobs[1].resolve(done)
+  await settle()
+})

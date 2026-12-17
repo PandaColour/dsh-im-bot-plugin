@@ -1,9 +1,12 @@
+import { ownerEventGuide } from './events.js'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { messageText } from './contracts.js'
 import { SCHEDULE_CLI_SECTION } from './scheduled.js'
+import { registerTaskTools } from './tools.js'
+import { runHeadless } from './dsh-runner.js'
 import { BRANCH_SECTION } from './branch-prompt.js'
 
 function textOfMessage(message) {
@@ -27,7 +30,7 @@ const FINAL_ANSWER_SECTION = `## IM 回复格式（唯一输出格式）
 - 不要输出 JSON 之外的文字，不要使用 Markdown 代码块。`
 
 function readResponseTemplate(context) {
-  const cwd = context?.agent?.session?.meta?.cwd || context?.agent?.session?.cwd || ''
+  const cwd = context?.agent?.session?.header?.cwd || context?.agent?.session?.meta?.cwd || context?.agent?.session?.cwd || ''
   if (!cwd) return ''
   try {
     const root = fs.readFileSync(path.join(cwd, '.im-bot-root'), 'utf8').trim()
@@ -146,9 +149,12 @@ function userMessage(text) {
  * source of truth; this map is only a runtime cache.
  */
 export class DshAgentRuntime {
-  constructor(ctx, { logger = console } = {}) {
+  constructor(ctx, { logger = console, models, profile } = {}) {
     if (!ctx?.agents) throw new Error('DshAgentRuntime requires ctx.agents')
     this.ctx = ctx
+    this.models = models
+    this.profile = profile
+    this.bindings = new Map()
     this.logger = logger
     this.handles = new Map()
     this.active = new Map()
@@ -160,16 +166,34 @@ export class DshAgentRuntime {
     }))
   }
 
-  async ensureSession({ workspace, sessionId = '', fresh = false } = {}) {
+  backgroundOptions(channelId) {
+    return { selection: this.models?.current(channelId), profile: this.profile }
+  }
+
+  backgroundFor(channelId) {
+    return options => runHeadless({ ...options, ...this.backgroundOptions(channelId) })
+  }
+
+  setupIm(agentCtx, id) {
+    installImPrompt(agentCtx)
+    if (this.hub) agentCtx.systemPrompt?.section({
+      name: 'im-bot:owner-events', order: 1210, interpolate: false,
+      text: () => ownerEventGuide(this.hub, this.bindings.get(id)),
+    })
+    if (this.hub) agentCtx.effect(() => registerTaskTools(agentCtx, this.hub))
+  }
+
+  async ensureSession({ workspace, sessionId = '', fresh = false, conversation, selection } = {}) {
     const id = !fresh && sessionId ? sessionId : randomUUID()
+    if (conversation) this.bindings.set(id, { ...conversation, workspace })
     let handle = this.handles.get(id)
     if (!handle) {
       if (!fresh && sessionId) {
         handle = await this.ctx.agents.resume({
           resumeSessionId: id,
-          agentOptions: defaultAgentOptions(this.ctx),
+          agentOptions: selection ?? defaultAgentOptions(this.ctx),
           setup: async (agentCtx, agent) => {
-            installImPrompt(agentCtx)
+            this.setupIm(agentCtx, id)
             await mountAgentPreset(this.ctx, agentCtx, recordedPreset(this.ctx, agent?.session))
           },
         })
@@ -178,9 +202,9 @@ export class DshAgentRuntime {
         handle = await this.ctx.agents.create({
           sessionId: id,
           meta: { cwd: workspace, ...(agentPreset === undefined ? {} : { agentPreset }) },
-          agentOptions: defaultAgentOptions(this.ctx),
+          agentOptions: selection ?? defaultAgentOptions(this.ctx),
           setup: async agentCtx => {
-            installImPrompt(agentCtx)
+            this.setupIm(agentCtx, id)
             await mountAgentPreset(this.ctx, agentCtx, agentPreset)
           },
         })
@@ -209,6 +233,9 @@ export class DshAgentRuntime {
     const buildForkSeed = await loadBuildForkSeed()
     const seed = buildForkSeed(events, boundary)
     const childId = randomUUID()
+    const conversation = this.bindings.get(sourceSessionId)
+    if (conversation) this.bindings.set(childId, conversation)
+    const selection = this.models?.current(conversation?.channelId)
     const agentPreset = recordedPreset(this.ctx, source) ?? await resolveDefaultPreset(this.ctx)
     const handle = await this.ctx.agents.create({
       sessionId: childId,
@@ -219,9 +246,9 @@ export class DshAgentRuntime {
         isSeeded: true,
         ...(agentPreset === undefined ? {} : { agentPreset }),
       },
-      agentOptions: defaultAgentOptions(this.ctx),
+      agentOptions: selection ?? defaultAgentOptions(this.ctx),
       setup: async agentCtx => {
-        installImPrompt(agentCtx)
+        this.setupIm(agentCtx, childId)
         await mountAgentPreset(this.ctx, agentCtx, agentPreset)
       },
     })
@@ -243,8 +270,9 @@ export class DshAgentRuntime {
     }
   }
 
-  async start({ workspace, sessionId = '', text, fresh = false }) {
-    const id = await this.ensureSession({ workspace, sessionId, fresh })
+  async start({ workspace, sessionId = '', text, fresh = false, conversation }) {
+    const selection = this.models?.current(conversation?.channelId)
+    const id = await this.ensureSession({ workspace, sessionId, fresh, conversation, selection })
     const handle = this.handles.get(id)
     const agent = handle.agent
     let resolve
@@ -252,6 +280,8 @@ export class DshAgentRuntime {
     const result = new Promise((res, rej) => { resolve = res; reject = rej })
     this.active.set(id, { resolve, reject, texts: [], fresh })
     try {
+      // Cached and restored agents may already have a durable model/selection.
+      if (selection) agent.model.select(selection)
       agent.followup(userMessage(text))
     } catch (error) {
       this.active.delete(id)
@@ -294,6 +324,7 @@ export class DshAgentRuntime {
       try { await handle.dispose() } catch {}
     }
     this.handles.clear()
+    this.bindings.clear()
     this.active.clear()
     this.watchers.clear()
     this.watcherTexts.clear()

@@ -3,17 +3,18 @@ import os from 'node:os'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { LarkChannel } from './src/channel.js'
-import { AdminServer, loadSettings, registerAdminRoutes } from 'dsh-task-orchestrator/src/admin.js'
-import { WorkspaceManager } from 'dsh-task-orchestrator/src/workspace.js'
+import { AdminServer, loadSettings, registerAdminRoutes } from '../task-orchestrator/src/admin.js'
+import { WorkspaceManager } from '../task-orchestrator/src/workspace.js'
 
 export const name = 'dsh-bot-lark'
 export const inject = ['tasks']
 
 export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-  const settingsFile = path.join(home, 'im-bot', 'bot-lark.json')
+  const root = config.root || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web')
+  const settingsFile = path.join(root, 'bot-lark.json')
   const defaults = {
-    responseRoot: config.responseRoot || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web', 'lark'),
+    responseRoot: config.responseRoot || path.join(root, 'lark'),
     larkCli: config.larkCli || 'lark-cli',
     brand: config.brand || 'lark',
     appId: config.appId || '',
@@ -27,7 +28,7 @@ export function apply(ctx, config = {}) {
     ...defaults,
     responseRoot: defaults.responseRoot,
   })
-  const managed = managedLarkHome(home, settings)
+  let managed = managedLarkHome(root, settings)
   const channel = new LarkChannel({
     id: 'lark',
     larkCli: settings.larkCli,
@@ -39,7 +40,7 @@ export function apply(ctx, config = {}) {
       replyOn: settings.groupReplyOn === 'all' ? 'all' : 'mention',
     },
     env: process.env,
-    logFile: path.join(home, 'im-bot', 'bot-lark-consumer.log'),
+    logFile: path.join(root, 'bot-lark-consumer.log'),
   })
   const orchestrator = ctx.tasks.forChannel(channel, {
     root: settings.responseRoot,
@@ -53,6 +54,7 @@ export function apply(ctx, config = {}) {
   channel.on('error', error => console.error('[dsh-bot-lark] channel error:', error))
   channel.on('recalled', event => orchestrator.handleRecall?.(event))
   channel.on('updated', event => orchestrator.handleUpdated?.(event))
+  channel.on('group_event', event => orchestrator.events?.dispatch(event))
   channel.on('group_added', event => console.log('[dsh-bot-lark] bot added to group:', event.chat_id || ''))
   channel.on('group_removed', event => {
     console.log('[dsh-bot-lark] bot removed from group:', event.chat_id || '')
@@ -89,6 +91,7 @@ export function apply(ctx, config = {}) {
     lifecycle: {
       status: () => ({ running: channel.running }),
       start: async () => {
+        if (!admin.settings.appId || !hasAppConfig(managed.home, admin.settings.appId)) throw new Error('请先保存 Lark 应用凭据')
         if (!channel.running) await channel.start()
         await reconcileGroups()
       },
@@ -102,27 +105,31 @@ export function apply(ctx, config = {}) {
       { key: 'brand', label: 'Brand', type: 'select', options: [{ value: 'lark', label: 'Lark 国际版' }, { value: 'feishu', label: '国内飞书' }] },
       { key: 'appId', label: 'Lark App ID', type: 'text' },
       { key: 'appSecret', label: 'Lark App Secret (write-only)', type: 'password', secret: true },
-      { key: 'ownerNames', label: 'Owner Lark/飞书 姓名 (comma separated)', type: 'textarea' },
+      { key: 'ownerNames', label: '管理员 open_id 或姓名', type: 'textarea' },
       { key: 'privateGroups', label: 'Private-style group chat ids (comma separated)', type: 'textarea' },
       { key: 'groupReplyOn', label: 'Group reply mode', type: 'select', options: [{ value: 'mention', label: 'mention' }, { value: 'all', label: 'all' }] },
     ],
     resolveOwner: name => resolveOwner(name, channel.larkCli, channel.larkCliHome, channel.profile),
     onSave: async next => {
-      if (next.appId && next.appSecret && !hasAppConfig(managed.home, next.appId)) {
+      if (!/^cli_[a-zA-Z0-9_-]+$/.test(next.appId)) throw new Error('请填写有效的 Lark App ID')
+      const target = managedLarkHome(root, next)
+      if (!next.appSecret && !hasAppConfig(target.home, next.appId)) throw new Error('请填写 App Secret')
+      if (next.appSecret) {
         try {
           await initLarkCli({
             larkCli: next.larkCli || 'lark-cli',
             appId: next.appId,
             appSecret: next.appSecret,
             brand: next.brand || 'lark',
-            larkCliHome: managed.home,
-            profile: managed.profile,
+            larkCliHome: target.home,
+            profile: target.profile,
           })
         } catch (error) {
           if (!isRateLimit(error)) throw error
           console.warn('[dsh-bot-lark] lark-cli saved credentials but verification was rate limited:', error.message)
         }
       }
+      managed = target
       const owners = Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean)
       const privateGroups = next.privateGroups
       if (next.responseRoot) orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot, mode: 'per_conversation' })
@@ -175,6 +182,7 @@ function runLark(larkCli, args, { input = '', larkCliHome = '', profile = '' } =
 }
 
 async function resolveOwner(name, larkCli, larkCliHome, profile) {
+  if (/^ou_[a-zA-Z0-9_-]+$/.test(name)) return { openId: name, name }
   const args = ['contact', '+search-user', '--query', String(name), '--as', 'user', '--format', 'json']
   let out
   try {
@@ -191,6 +199,7 @@ async function resolveOwner(name, larkCli, larkCliHome, profile) {
   if (data?.ok === false) {
     throw new Error(`lark-cli ${data.error?.type || 'error'}: ${data.error?.message || 'owner lookup failed'}`)
   }
+  if (data?.data?.users?.length > 1) throw new Error('匹配到多个用户，请填写应用对应的 open_id')
   const user = data?.data?.users?.[0]
   if (!user?.open_id) throw new Error(`未找到用户：${name}`)
   return { openId: user.open_id, name: user.localized_name || String(name) }
@@ -228,24 +237,11 @@ function isRateLimit(error) {
   return /rate_limit|429|TAT endpoint rate limited/i.test(String(error?.message || error || ''))
 }
 
-function managedLarkHome(home, settings) {
-  const botId = String(settings.appId || settings.profile || 'lark').replace(/[^A-Za-z0-9._-]+/g, '_')
-  const target = path.join(home, 'im-bot', 'bots', botId, 'lark-cli-home')
+function managedLarkHome(root, settings) {
+  const botId = String(settings.appId || 'unconfigured').replace(/[^A-Za-z0-9_-]+/g, '_')
+  const target = path.join(root, 'bots', botId, 'lark-cli-home')
   const profile = String(settings.appId || settings.profile || '')
-  fs.mkdirSync(target, { recursive: true, mode: 0o700 })
-  const targetConfig = path.join(target, 'config.json')
-  if (!fs.existsSync(targetConfig)) {
-    const sourceHome = process.env.LARK_CLI_HOME || path.join(os.homedir(), '.lark-cli')
-    const sourceConfig = path.join(sourceHome, 'config.json')
-    try {
-      const raw = JSON.parse(fs.readFileSync(sourceConfig, 'utf8'))
-      const apps = Array.isArray(raw.apps) ? raw.apps : []
-      if (!settings.appId || apps.some(app => app.appId === settings.appId)) {
-        fs.copyFileSync(sourceConfig, targetConfig)
-        try { fs.chmodSync(targetConfig, 0o600) } catch {}
-      }
-    } catch {}
-  }
+  if (settings.appId) fs.mkdirSync(target, { recursive: true, mode: 0o700 })
   return { home: target, profile }
 }
 

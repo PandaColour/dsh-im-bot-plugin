@@ -1,17 +1,18 @@
 import os from 'node:os'
 import path from 'node:path'
 import { WecomChannel, resolveWecomUser } from './src/channel.js'
-import { AdminServer, loadSettings, registerAdminRoutes } from 'dsh-task-orchestrator/src/admin.js'
-import { WorkspaceManager } from 'dsh-task-orchestrator/src/workspace.js'
+import { AdminServer, loadSettings, registerAdminRoutes } from '../task-orchestrator/src/admin.js'
+import { WorkspaceManager } from '../task-orchestrator/src/workspace.js'
 
 export const name = 'dsh-bot-wecom'
 export const inject = ['tasks']
 
 export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-  const settingsFile = path.join(home, 'im-bot', 'bot-wecom.json')
+  const root = config.root || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web')
+  const settingsFile = path.join(root, 'bot-wecom.json')
   const defaults = {
-    responseRoot: config.responseRoot || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web', 'wecom'),
+    responseRoot: config.responseRoot || path.join(root, 'wecom'),
     corpId: config.corpId || '',
     corpSecret: config.corpSecret || '',
     agentId: config.agentId || '',
@@ -91,9 +92,9 @@ export function apply(ctx, config = {}) {
       { key: 'ownerNames', label: 'Owner 企业微信 姓名 (comma separated)', type: 'textarea' },
       { key: 'groupReplyOn', label: 'Group reply mode', type: 'select', options: [{ value: 'mention', label: 'mention' }, { value: 'all', label: 'all' }] },
     ],
-    resolveOwner: name => resolveWecomUser({
-      corpId: settings.corpId,
-      corpSecret: settings.corpSecret,
+    resolveOwner: (name, next = settings) => resolveWecomUser({
+      corpId: next.corpId,
+      corpSecret: next.corpSecret,
       apiBase: settings.apiBase,
     }, name),
     onSave: async next => {

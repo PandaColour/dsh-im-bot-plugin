@@ -7,12 +7,14 @@ import { createInterface } from 'node:readline'
 // Only keys this lark-cli release can consume. `im.message.recalled_v1` and
 // `im.message.updated_v1` are not EventKeys there (consume exits 2 with
 // "unknown EventKey"), which used to spin a respawn loop every 5 seconds.
-const EVENT_KEYS = [
-  'im.message.receive_v1',
-  'im.chat.member.bot.added_v1',
-  'im.chat.disbanded_v1',
-  'im.chat.member.bot.deleted_v1',
-]
+const GROUP_EVENTS = new Map([
+  ['im.chat.member.user.added_v1', ['group_join', 'member']],
+  ['im.chat.member.user.deleted_v1', ['group_leave', 'member']],
+  ['im.chat.member.bot.added_v1', ['group_join', 'bot']],
+  ['im.chat.member.bot.deleted_v1', ['group_leave', 'bot']],
+  ['im.chat.disbanded_v1', ['group_disband', 'group']],
+])
+const EVENT_KEYS = ['im.message.receive_v1', ...GROUP_EVENTS.keys()]
 
 function parseContent(raw) {
   if (!raw) return ''
@@ -217,7 +219,7 @@ export class LarkChannel extends EventEmitter {
 
   async _dispatch(raw) {
     const event = unwrap(raw)
-    const type = String(raw?.type || raw?.event_type || event?.type || '')
+    const type = String(raw?.header?.event_type || raw?.type || raw?.event_type || event?.type || '')
     if (type === 'im.message.recalled_v1') {
       const message = event?.message || event
       const messageId = String(message?.message_id || event?.message_id || '')
@@ -232,6 +234,18 @@ export class LarkChannel extends EventEmitter {
       const content = message?.content?.text ?? message?.content ?? event?.content
       if (messageId) this.emit('updated', { channelId: this.id, conversationId: chatId, messageId, text: parseContent(content) })
       return
+    }
+    const action = GROUP_EVENTS.get(type)
+    if (action && event?.chat_id) {
+      const [eventType, subject] = action
+      const members = Array.isArray(event.users) ? event.users : []
+      this.emit('group_event', {
+        type: eventType, subject, chatId: String(event.chat_id),
+        eventId: String(raw?.header?.event_id || raw?.event_id || ''),
+        userIds: subject === 'member'
+          ? members.map(user => user?.user_id?.open_id).filter(id => typeof id === 'string' && id)
+          : [],
+      })
     }
     if (type === 'im.chat.member.bot.added_v1') {
       this.emit('group_added', { channelId: this.id, ...event })
@@ -285,8 +299,12 @@ export class LarkChannel extends EventEmitter {
       senderId,
       kind: isGroup ? 'group' : 'private',
       text,
-      principal: { id: senderId, isOwner: this.owners.has(senderId) },
-      metadata: { chatType, messageType },
+      principal: { id: senderId, isOwner: !isGroup && this.owners.has(senderId) },
+      metadata: {
+        chatType, messageType,
+        senderName: String(sender?.name || event?.sender_name || ''),
+        conversationTitle: String(event?.chat_name || message?.chat_name || ''),
+      },
     })
   }
 

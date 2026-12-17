@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { LarkChannel } from '../src/channel.js'
 
 test('parses a private text event', () => {
@@ -185,16 +186,16 @@ test('consumer stderr is persisted beside the log file', { skip: process.platfor
   const script = join(dir, 'lark-cli')
   writeFileSync(script, '#!/bin/sh\necho boom >&2\necho \'{"type":"ping"}\'\ncat >/dev/null\n')
   chmodSync(script, 0o755)
+  const channel = new LarkChannel({ id: 'lark', larkCli: script, logFile: join(dir, 'consumer.log') })
   try {
-    const channel = new LarkChannel({ id: 'lark', larkCli: script, logFile: join(dir, 'consumer.log') })
-    channel.on('error', () => {})
     channel.stopped = false
+    const logged = once(channel, 'log', { signal: AbortSignal.timeout(5000) })
     channel._consume('im.message.receive_v1')
-    await new Promise(resolve => setTimeout(resolve, 400))
-    await channel.stop()
+    await logged
     const text = readFileSync(join(dir, 'consumer.log'), 'utf8')
     assert.match(text, /\[im\.message\.receive_v1\] boom/)
   } finally {
+    await channel.stop()
     rmSync(dir, { recursive: true, force: true })
   }
 })

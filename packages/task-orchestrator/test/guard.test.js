@@ -50,3 +50,11 @@ test('web agents without IM marker are not guarded', () => {
   const hub = { conversationForSession: () => null }
   assert.equal(judgeTool(exec(cwd, 'read', { file_path: '/etc/hosts' }), hub), null)
 })
+
+test('DSH 0.3 session header cwd requires a binding, and groups never inherit owner bypass', () => {
+  const f = fixture(true)
+  const request = { agent:{id:'a', session:{header:{cwd:f.cwd}}},name:'read',arguments:{path:f.other} }
+  assert.equal(judgeTool(request, {conversationForSession:()=>null}),null)
+  const group = {...f.hub.conversationForSession(),kind:'group'}
+  assert.equal(judgeTool(request, {conversationForSession:()=>group}).kind,'deny')
+})

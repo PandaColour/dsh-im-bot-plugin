@@ -123,6 +123,7 @@ export class DingTalkChannel extends EventEmitter {
       metadata: {
         dingScene: isGroup ? 'group' : 'c2c',
         senderStaffId: senderId,
+        senderName: String(data.senderNick || ''),
         robotCode: String(data.robotCode || this.robotCode || ''),
         sessionWebhook: String(data.sessionWebhook || ''),
         conversationTitle: String(data.conversationTitle || ''),

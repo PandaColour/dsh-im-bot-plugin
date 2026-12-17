@@ -1,18 +1,12 @@
-# Release
-
-Development packages use a local dependency:
-
-```json
-"dsh-task-orchestrator": "file:../task-orchestrator"
-```
-
-Build release copies with version dependencies:
+# Prepare a local release
 
 ```bash
+npm ci
+npm test
 npm run release:prepare
+npx --yes --package=./dist/dsh-im-0.1.0.tgz dsh-im install
 ```
 
-This writes `dist/<package>` with `dsh-task-orchestrator` rewritten to
-the orchestrator package version. Pack and publish those directories, or point a local profile at them.
-
-Do not publish the development package manifest with its `file:` dependency.
+This produces one npm archive for the CLI, Web client, four channels and
+task orchestrator. Restart the target Web service after installation.
+The release script recreates `dist/` and does not publish anything.

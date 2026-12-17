@@ -162,3 +162,34 @@ test('a failing save still answers JSON, never an empty body', async () => {
   assert.equal(post.status, 500)
   assert.deepEqual(JSON.parse(post.body), { ok: false, error: 'restart blew up' })
 })
+
+test('password fields stay write-only across saves and a failed save leaves disk untouched', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'im-admin-secret-'))
+  const file = path.join(dir,'config.json')
+  const admin = new AdminServer({ file,defaults:{ secret:'initial' },
+    fields:[{key:'secret',type:'password'}],
+    onSave:async config=>{if(config.secret==='invalid') throw new Error('bad credentials')} })
+  for(const [method,body] of [['GET',{}],['POST',{secret:'changed'}],['POST',{secret:''}],['POST',{secret:'invalid'}]]){
+    const out=response()
+    await admin._handle(request(method,'/api/config',JSON.stringify(body)),out)
+    assert.equal(out.status,body.secret==='invalid'?500:200)
+    assert.equal(JSON.parse(out.body).config?.secret,undefined)
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{secret:'changed'})
+})
+
+test('owner lookup receives current settings and config accepts only declared fields', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'im-admin-fields-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const admin = new AdminServer({
+    file: path.join(dir, 'settings.json'), defaults: { appId: 'app' },
+    fields: [{ key: 'appId' }],
+    resolveOwner: async (name, settings) => ({ openId: settings.appId + '-' + name }),
+  })
+  const lookup = response()
+  await admin._handle(request('GET', '/api/resolve-owner?name=alice'), lookup)
+  assert.equal(JSON.parse(lookup.body).openId, 'app-alice')
+  const save = response()
+  await admin._handle(request('POST', '/api/config', '{"appId":"new","larkCli":"unexpected"}'), save)
+  assert.equal(JSON.parse(save.body).config.larkCli, undefined)
+})

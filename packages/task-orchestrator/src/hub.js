@@ -1,10 +1,13 @@
+import { BotEvents } from './events.js'
 import { TaskOrchestrator } from './orchestrator.js'
 import { WorkspaceManager } from './workspace.js'
 
 export class TaskHub {
-  constructor({ runtime, store, workspaces, config = {}, logger, scheduler = null, branch = null }) {
+  constructor({ runtime, history, eventsRoot, store, workspaces, config = {}, logger, scheduler = null, branch = null }) {
     this.runtime = runtime
     this.store = store
+    this.history = history
+    this.eventsRoot = eventsRoot
     this.workspaces = workspaces
     this.config = config
     this.logger = logger
@@ -23,6 +26,8 @@ export class TaskHub {
       orchestrator = new TaskOrchestrator({
         channel,
         runtime: this.runtime,
+        history: this.history,
+        events: this.eventsRoot ? new BotEvents(this.eventsRoot, channel.id) : null,
         store: this.store,
         workspaces,
         config: this.config,
@@ -38,6 +43,8 @@ export class TaskHub {
   conversationForSession(sessionId) {
     const id = String(sessionId || '')
     if (!id) return null
+    const live = this.runtime.bindings?.get(id)
+    if (live) return live
     for (const conversation of Object.values(this.store.data?.conversations || {})) {
       if (conversation.sessionId === id) return conversation
     }
