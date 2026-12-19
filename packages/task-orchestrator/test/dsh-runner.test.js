@@ -34,7 +34,8 @@ function fixture(t) {
       const i = process.argv.indexOf(name)
       if (i > 0) return process.argv[i+1]
     }
-    const text = args.at(-1)
+    if (args.at(-1) !== '-' || args.at(-2) !== '--') process.exit(3)
+    const text = fs.readFileSync(0, 'utf8')
     if (text === 'hang') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8000)
     if (text === 'slow') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120)
     const patch = option('--patch')
@@ -50,7 +51,7 @@ function fixture(t) {
       while (!fs.existsSync('fast.json') && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
       if (!fs.existsSync('fast.json')) process.exit(2)
     }
-    fs.writeFileSync(text + '.json', JSON.stringify(detail))
+    if (text.length < 64) fs.writeFileSync(text + '.json', JSON.stringify(detail))
     if (text === 'failure') process.exit(1)
     console.log(JSON.stringify({ type: 'final', final: { sessionId: 'task', text } }))
   `)
@@ -68,7 +69,7 @@ test('a single patch carries model and system prompt without probing or modifyin
   const detail = read('测试')
   assert.deepEqual(calls(), [[
     '--profile', 'headless', '--patch', detail.patch, '--json',
-    '--permission-mode', 'workspace-write', '--approval-policy', 'never', '--', '测试',
+    '--permission-mode', 'workspace-write', '--approval-policy', 'never', '--', '-',
   ]])
   assert.equal(detail.system, 'IM')
   assert.equal(detail.mode, 0o600)
@@ -79,6 +80,38 @@ test('a single patch carries model and system prompt without probing or modifyin
   assert.match(detail.plugin, /headless-prompt\.js$/)
   assert.equal(fs.readFileSync(detail.file, 'utf8'), 'IM')
   assert.equal(fs.statSync(detail.patch).mode & 0o777, 0o600)
+})
+
+test('long prompts reach headless intact via stdin regardless of patch or permission mode', async t => {
+  const { run, calls, bot, cwd } = fixture(t)
+  const prompt = '--json\n"组内消息"\r\n' + '统计 📊 & | <任务> '.repeat(3500) + '\n尾\n'
+  for (const result of [
+    await run({ prompt }),
+    await runScheduledDsh({ ...bot, cwd, prompt }),
+    await run({ prompt, systemPrompt: '归类', permissionMode: 'read-only' }),
+  ]) {
+    assert.equal(result.ok, true, result.error)
+    assert.equal(result.text.length, prompt.length)
+    assert.equal(result.text, prompt)
+  }
+  assert.equal(calls().length, 3)
+  for (const args of calls()) {
+    assert.deepEqual(args.slice(-2), ['--', '-'])
+    assert.ok(args.join(' ').length < 2048)
+    assert.doesNotMatch(args.join(' '), /组内消息|统计/)
+  }
+})
+
+test('an early exit during a large stdin write preserves the child error and releases the chat lock', async t => {
+  const { run } = fixture(t)
+  const script = process.env.DSH_BIN
+  const original = fs.readFileSync(script, 'utf8')
+  fs.writeFileSync(script, "console.error('failed before input'); process.exit(7)")
+  const result = await run({ prompt: 'x'.repeat(2_000_000), systemPrompt: 'first' })
+  assert.equal(result.ok, false)
+  assert.match(result.error, /failed before input/)
+  fs.writeFileSync(script, original)
+  assert.equal((await run({ prompt: 'retry', systemPrompt: 'second' })).ok, true)
 })
 
 test('same chat waits for both files to be read, then runs concurrently with its own snapshot', async t => {

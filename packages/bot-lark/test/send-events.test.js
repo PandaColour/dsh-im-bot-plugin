@@ -18,7 +18,27 @@ test('sends text, files, images and cards through lark-cli', async () => {
   })
   assert.equal(calls[1].args.at(-1), 'report.pdf')
   assert.equal(calls[2].args.at(-1), 'chart.png')
-  assert.equal(calls[3].args.at(-3), 'interactive')
+  assert.deepEqual(calls[3], {
+    args: ['im', '+messages-send', '--chat-id', 'oc_1', '--as', 'bot', '--msg-type', 'interactive', '--content=-'],
+    input: JSON.stringify({ header: {} }),
+  })
+})
+
+test('large Lark cards use one stdin payload and no inline JSON', async () => {
+  const channel = new LarkChannel()
+  const card = { elements: [{ tag: 'markdown', content: '明细 📈 "季度" & | <>\n'.repeat(3000) }] }
+  const sent = []
+  channel._run = async (args, input) => { sent.push({ args, input }) }
+  await channel.send({ conversationId: 'oc_team' }, { card })
+  assert.equal(sent.length, 1)
+  assert.ok(sent[0].args.join(' ').length < 256)
+  assert.equal(sent[0].args.at(-1), '--content=-')
+  assert.deepEqual(JSON.parse(sent[0].input), card)
+})
+
+test('Lark transport reports the child error if it exits before reading a large card', async () => {
+  const channel = new LarkChannel({ larkCli: process.execPath })
+  await assert.rejects(channel._run(['--invalid-lark-test-option'], 'x'.repeat(2_000_000)), /invalid-lark-test-option/)
 })
 
 test('emits recalled and group events', () => {

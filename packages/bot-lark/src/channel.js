@@ -158,7 +158,7 @@ export class LarkChannel extends EventEmitter {
     }
     if (payload.card && typeof payload.card === 'object') {
       await this._run(['im', '+messages-send', '--chat-id', chatId, '--as', 'bot',
-        '--msg-type', 'interactive', '--content', JSON.stringify(payload.card)])
+        '--msg-type', 'interactive', '--content=-'], JSON.stringify(payload.card))
     }
   }
 
@@ -362,15 +362,19 @@ export class LarkChannel extends EventEmitter {
       })
       let out = ''
       let err = ''
+      let inputError
+      proc.stdin.on('error', error => { inputError = error })
+      proc.stdout.setEncoding('utf8')
+      proc.stderr.setEncoding('utf8')
       proc.stdout.on('data', chunk => { out += chunk })
       proc.stderr.on('data', chunk => { err += chunk })
       proc.on('error', reject)
-      proc.on('exit', code => {
-        if (code === 0) resolve(out)
-        else reject(new Error(err.trim() || `lark-cli exited ${code}`))
+      proc.on('close', code => {
+        if (code !== 0) return reject(new Error(err.trim() || `lark-cli exited ${code}`))
+        if (inputError) return reject(inputError)
+        resolve(out)
       })
-      if (input) proc.stdin.end(input)
-      else proc.stdin.end()
+      proc.stdin.end(input, 'utf8')
     })
   }
 }

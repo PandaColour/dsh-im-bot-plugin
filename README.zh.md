@@ -377,18 +377,20 @@ CLI-like profile  → dsh-cmd-starter >= 0.4.0 + --fork
 /schedule 60 --tool monitor.mjs 检查服务状态，发现异常再通知
 ```
 
-定时任务脚本：
+在会话工作区使用定时任务脚本时，把正文保存为 UTF-8 文件。示例中的 `task.txt` 通过标准输入传给脚本，正文按原有格式保存在 `scheduled.json`。创建后可删除该临时文件。聊天中的 `/schedule` 用法不变。
 
 ```text
-node .lark_schedule_cli.js add --type once --count 10 --command "..."
-node .lark_schedule_cli.js add --type cycle --count 5 --interval 5 --command "..."
-node .lark_schedule_cli.js add --type cycle --count 1 --interval 1 --command "检查服务状态" --tool monitor.mjs
+node .lark_schedule_cli.js add --type once --count 10 --command - < task.txt
+node .lark_schedule_cli.js add --type cycle --count 5 --interval 5 --command - < task.txt
+node .lark_schedule_cli.js add --type cycle --count 1 --interval 1 --command - --tool monitor.mjs < task.txt
 node .lark_schedule_cli.js list
 node .lark_schedule_cli.js remove --id st_xxx
 node .lark_schedule_cli.js clear --yes
 ```
 
-默认每分钟扫描一次。到点后在会话工作目录启动独立的 `dsh --profile headless`，通过命令行注入任务要求和可选的 `tool` 脚本路径。DSH 自行决定是否调用脚本。调度器不会预先执行脚本，也不会把脚本内容拼接成 shell 命令。
+在 PowerShell 中可使用 `cmd.exe /d /c "node .lark_schedule_cli.js add --type once --count 10 --command - < task.txt"`。从程序调用时可直接向子进程的 stdin 写入正文并关闭输入流。
+
+默认每分钟扫描一次。到点后在会话工作目录启动独立的 `dsh --profile headless`，通过标准输入传入任务要求和可选的 `tool` 脚本路径。DSH 自行决定是否调用脚本。调度器不会预先执行脚本，也不会把脚本内容拼接成 shell 命令。
 
 每个调度器默认允许 4 个 DSH 定时任务并发，可通过 `tasks.schedulerConcurrency` 调整。等待中的任务按投递顺序执行。同一工作区内相同任务在排队或运行时不重复投递，跳过的轮次不增加执行计数。停用机器人后暂停调度。
 

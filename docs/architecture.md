@@ -106,11 +106,15 @@ temporary file + rename; no file lock is required for one Host process.
 Bot settings are served by the DSH Web server under `/api/im-bot/*`; no extra
 management ports exist.
 
-Schedules are stored in each conversation workspace as `scheduled.json`. The
-Host scans due tasks once a minute and spawns one headless DSH process in that
-workspace. The task prompt contains the command and the Node
-`.lark_schedule_cli.js` suggestions. This is a one-off process, not the chat
-Session and not a persistent independent session.
+Each conversation stores its schedules in `scheduled.json`. The workspace
+CLI reads the UTF-8 body from stdin with `add --command -` before locking
+the schedule file. The Host scans for due tasks once a minute and starts a
+headless DSH process in the conversation workspace for each run.
+
+Scheduled runs and branch duration classification pass the task body over
+stdin with `-- -`. The system prompt still loads via `--patch`, and the
+worker acknowledges startup on file descriptor 3. Lark sends text with
+`--text=-` and interactive card JSON with `--content=-`.
 
 ## Native or CLI branch fork
 

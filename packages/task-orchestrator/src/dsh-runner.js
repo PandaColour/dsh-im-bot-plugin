@@ -30,7 +30,7 @@ export async function runHeadless({
     '--profile', 'headless', '--json',
     '--permission-mode', permissionMode,
     '--approval-policy', 'never',
-    '--', prompt,
+    '--', '-',
   ]
   if (!systemPrompt && !selection) return spawnHeadless()
 
@@ -53,7 +53,7 @@ export async function runHeadless({
       let stdout = ''
       let stderr = ''
       let done = false
-      const stdio = ['ignore', 'pipe', 'pipe']
+      const stdio = ['pipe', 'pipe', 'pipe']
       if (systemPrompt) {
         stdio.push('pipe')
         env.DSH_IM_READY_FD = '3'
@@ -78,17 +78,24 @@ export async function runHeadless({
       }, timeoutMs)
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', chunk => { stdout += chunk })
+      child.stderr.setEncoding('utf8')
       child.stderr.on('data', chunk => { stderr += chunk })
+      // A startup failure can close the pipe mid-write. Prefer the child's
+      // exit diagnostics and keep the startup lock until ready or close.
+      let inputError
+      child.stdin.on('error', error => { inputError = error })
       child.on('error', error => finish({ ok: false, error: error.message }))
       child.on('close', code => {
         if (timedOut) return finish({ ok: false, error: 'headless task timed out' })
-        const final = parseNdjson(stdout)
         if (code !== 0) return finish({ ok: false, error: (stderr || `dsh exited ${code}`).slice(-1000) })
+        if (inputError) return finish({ ok: false, error: inputError.message })
+        const final = parseNdjson(stdout)
         if (!final || final.reason?.kind === 'error') {
           return finish({ ok: false, error: final?.reason?.error?.message || 'headless task produced no final output' })
         }
         finish({ ok: true, text: String(final.text || ''), sessionId: String(final.sessionId || '') })
       })
+      child.stdin.end(String(prompt ?? ''), 'utf8')
     })
   }
 }

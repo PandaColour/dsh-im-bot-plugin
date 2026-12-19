@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { text } from 'node:stream/consumers'
 import path from 'node:path'
 
 const FILE = 'scheduled.json'
@@ -14,6 +15,7 @@ function readArgs(argv) {
     if (!token.startsWith('--')) { args._.push(token); continue }
     const key = token.slice(2)
     if (key === 'yes') { args.yes = true; continue }
+    if (key === 'command=-') { args.command = '-'; continue }
     const value = argv[i + 1]
     if (value == null || value.startsWith('--')) fail(`缺少 --${key} 的值`)
     args[key] = value
@@ -59,7 +61,7 @@ function positive(value, name) {
   return n
 }
 
-function main() {
+async function main() {
   const args = readArgs(process.argv.slice(2))
   const cmd = args._.shift()
   const dir = path.resolve(args.cwd || process.cwd())
@@ -70,7 +72,8 @@ function main() {
     const type = String(args.type || '')
     if (!['once', 'cycle'].includes(type)) fail('--type 必须是 once 或 cycle')
     const count = positive(args.count, 'count')
-    const command = String(args.command || '').trim()
+    if (args.command !== '-' || process.stdin.isTTY) fail('请用 --command - 从标准输入传入 UTF-8 任务正文')
+    const command = (await text(process.stdin)).trim()
     if (!command) fail('--command 不能为空')
     const interval = args.interval == null ? count : positive(args.interval, 'interval')
     const tool = String(args.tool || '').trim()
@@ -123,7 +126,7 @@ function main() {
 }
 
 if (import.meta.main) {
-  try { main() } catch (error) {
+  try { await main() } catch (error) {
     console.error(error.message)
     process.exitCode = 1
   }

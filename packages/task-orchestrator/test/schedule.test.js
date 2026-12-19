@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { SCHEDULE_CLI_SECTION } from '../src/scheduled.js'
 import { TaskHub } from '../src/hub.js'
 import { MemoryStore } from '../src/store.js'
 import { WorkspaceManager } from '../src/workspace.js'
@@ -181,6 +183,41 @@ test('disabled transport pauses ticks and a removed owner cannot run with owner 
   await settle()
 })
 
+test('workspace CLI reads UTF-8 commands from stdin and deduplicates before scheduling', async t => {
+  const { scheduler, conversation, bot, store, jobs } = fixture(t)
+  const cwd = await bot.workspaces.ensure(conversation)
+  store.setConversation(conversation.key, conversation)
+  const add = (input, args = ['--command', '-']) => spawnSync(process.execPath, [
+    '.lark_schedule_cli.js', 'add', '--type', 'once', '--count', '1', ...args, '--tool', 'monitor.js',
+  ], { cwd, input, encoding: 'utf8', timeout: 5000 })
+  const command = '--tool fake.js\n' + '汇总 📊 "中文" & | < > '.repeat(3000) + '\r\n结束'
+  const result = add(command)
+  assert.equal(result.status, 0, result.stderr)
+  const [task] = scheduler.list(conversation)
+  assert.equal(task.command.length, command.length)
+  assert.equal(task.command, command)
+  assert.equal(task.tool, 'monitor.js')
+  assert.match(add(command + '\n', ['--command=-']).stdout, /已存在/)
+  const empty = add('  \r\n')
+  assert.equal(empty.status, 1)
+  assert.match(empty.stderr, /不能为空/)
+  const inline = add('', ['--command', 'inline'])
+  assert.equal(inline.status, 1)
+  assert.match(inline.stderr, /--command -/)
+  assert.equal(scheduler.list(conversation).length, 1)
+  await scheduler.tick()
+  assert.equal(jobs.length, 1)
+  assert.ok(jobs[0].input.prompt.includes(command))
+  jobs[0].resolve(done)
+  await settle()
+})
+
+test('agent schedule examples keep the command body out of shell arguments', () => {
+  const examples = SCHEDULE_CLI_SECTION.split('\n').filter(line => line.startsWith('node .lark_schedule_cli.js add'))
+  assert.ok(examples.length > 0)
+  for (const line of examples) assert.match(line, /--command - .*< /)
+})
+
 test('CLI and scheduler respect the same cross-process workspace lock', async t => {
   const { scheduler, conversation, bot } = fixture(t)
   const { DatabaseSync } = await import('node:sqlite')
@@ -189,8 +226,9 @@ test('CLI and scheduler respect the same cross-process workspace lock', async t 
   const cwd = await bot.workspaces.ensure(conversation)
   const lock = new DatabaseSync(path.join(cwd, '.scheduled.lock'))
   lock.exec('BEGIN IMMEDIATE')
-  const cli = spawn(process.execPath, ['.lark_schedule_cli.js', 'add', '--type', 'cycle', '--count', '1', '--command', 'collect', '--tool', 'a.js'], { cwd })
+  const cli = spawn(process.execPath, ['.lark_schedule_cli.js', 'add', '--type', 'cycle', '--count', '1', '--command', '-', '--tool', 'a.js'], { cwd })
   const finished = once(cli, 'exit')
+  cli.stdin.end('collect')
   try {
     assert.throws(() => scheduler.add({ conversation, text: 'concurrent' }), /locked|忙/)
     assert.equal(cli.exitCode, null)
@@ -199,6 +237,7 @@ test('CLI and scheduler respect the same cross-process workspace lock', async t 
   }
   assert.equal((await finished)[0], 0)
   assert.equal(scheduler.list(conversation)[0].tool, 'a.js')
+  assert.equal(scheduler.list(conversation)[0].command, 'collect')
 })
 
 test('once stops retrying after three failures, preserving the task for inspection', async t => {
