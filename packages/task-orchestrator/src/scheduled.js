@@ -1,3 +1,13 @@
+import { FINAL_ANSWER_SECTION } from './final-answer.js'
+
+export function scheduledSystemPrompt(template) {
+  return [
+    template?.render(),
+    '## 定时任务执行规则\n本次仅执行指定任务。不要新建定时任务或分支，完成后输出一次最终结果，continue 必须为 false。',
+    FINAL_ANSWER_SECTION,
+  ].filter(Boolean).join('\n\n')
+}
+
 export const SCHEDULE_CLI_SECTION = `## 定时任务脚本
 会话目录内有 Node 脚本 .lark_schedule_cli.js：
 
@@ -18,7 +28,6 @@ export function buildScheduledPrompt({ title, text, timing, tool }) {
     '',
     '这是一个独立的 DSH 会话，不要假设存在聊天历史。',
     '现在执行任务。请根据任务要求选择可用工具，不能假设脚本已运行。',
-    '需要管理定时任务时使用会话目录下的 Node 脚本 .lark_schedule_cli.js。',
     '完成后按系统提示的 IM final_answer 格式输出最终结果。',
   ].join('\n')
 }

@@ -18,6 +18,7 @@ test('registers branch agent tools and forks for the current session', async () 
   }
   const dispose = registerTaskTools(ctx, hub)
   assert.deepEqual([...registered.keys()], ['branch_fork', 'branch_status', 'branch_cancel'])
+  assert.match(registered.get('branch_fork').description, /automatically notifies.*job ID/i)
   const value = await registered.get('branch_fork').execute(
     { alias: 'a' }, { agent: { id: 'session-1' } },
   )

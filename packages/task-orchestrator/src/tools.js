@@ -14,11 +14,11 @@ export function registerTaskTools(ctx, hub) {
   const disposers = []
   disposers.push(tools.register({
     name: 'branch_fork',
-    description: 'Fork the current IM task into a branch session. Returns immediately; continue the current task.',
+    description: 'Fork the current IM task and continue working immediately. On success the bot automatically notifies this chat with the task name and job ID. Do not repeat the notice.',
     parameters: {
       type: 'object',
       properties: {
-        alias: { type: 'string', description: 'Short label for the branch job.' },
+        alias: { type: 'string', description: 'Short task name shown in this chat. Use the user’s language and omit sensitive details.' },
       },
       additionalProperties: false,
     },

@@ -154,14 +154,11 @@ session retry.
 default A
   ├── result before timeout → send by A
   ├── branch_fork / 5-minute timeout
-  │     → create B from A's last completed turn
-  │     → conversation binding points at B
+  │     → with history, bind B from A's last completed turn
+  │     → without history, clear the binding so the next message creates B
+  │     → release the foreground queue and send one notice with A's title and job ID
   │     → A continues and sends its result
-  ├── first turn has no completed turn
-  │     → clear the active session binding
-  │     → send "任务转后台处理"
-  │     → next user message creates B
-  └── fork unavailable/limit → A stays foreground and sends a delay notice
+  └── fork unavailable/failed/limit → A stays foreground and sends a delay notice
 ```
 
 `branch` is A's task state; B is the next-turn active session. They are

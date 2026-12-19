@@ -8,6 +8,9 @@ import {
   nowIso,
 } from './contracts.js'
 import { FINAL_ANSWER_CORRECTION, parseFinalAnswer } from './final-answer.js'
+import { preparePrompt, promptMetadata } from './prompt.js'
+import { firstTurn, nextTurn, roundPolicy } from './continue.js'
+import { clearWorkerState } from './worker-state.js'
 import { DurationStats } from './duration-stats.js'
 
 function defaultLogger(level, message, meta) {
@@ -45,7 +48,7 @@ export class TaskOrchestrator {
       progressSeconds: 1800,
       formatCorrectionAttempts: 2,
       sessionRetries: 1,
-      branchNotice: '运行时间长，智能体转后台继续...',
+      branchNotice: '任务转后台执行',
       ...config,
     }
     this.clock = clock
@@ -54,6 +57,7 @@ export class TaskOrchestrator {
     this.branch = branch
     this.durationStats = new DurationStats({
       store, clock, classifier: runtime.backgroundFor?.(channel.id),
+      getResponseRoot: () => this.workspaces.root,
       contextFor: task => history?.beforeTask?.(channel, task) || [],
     })
     this.lanes = new Map()
@@ -86,7 +90,7 @@ export class TaskOrchestrator {
     if (!this.scheduler) throw new Error('定时任务调度器不可用')
     const normalized = normalizeConversation(conversation)
     const workspace = await this.workspaces.ensure(normalized, this.durationStats)
-    const binding = { ...normalized, workspace }
+    const binding = { ...normalized, metadata: promptMetadata(normalized), workspace }
     const task = this.scheduler.add({ conversation: binding, title, text, timing, tool })
     if (!this.store.getConversation(binding.key)) {
       this.store.setConversation(binding.key, { ...binding, scheduleOnly: true })
@@ -169,6 +173,10 @@ export class TaskOrchestrator {
       } catch (error) {
         cleanup = { removed: false, reason: 'error', error: errorText(error) }
         this.log('warn', 'group workspace cleanup failed', errorText(error))
+      }
+      if (cleanup.removed && this.workspaces.root) {
+        await clearWorkerState(this.workspaces.root, conversationId)
+          .catch(error => this.log('warn', 'group prompt cleanup failed', errorText(error)))
       }
       this.history?.change(this.channel, { conversationId }, 'removed')
       this.store.removeConversation(key)
@@ -275,14 +283,26 @@ export class TaskOrchestrator {
     })
     await this._acknowledge(conversation, messageId)
     if (task.status === TASK_STATUS.CANCELED) return task
-    const started = this.runtime.start({
-      conversation,
-      workspace,
-      sessionId: binding.sessionId || '',
-      text,
-      fresh: false,
+    const policy = roundPolicy(this.channel, conversation, this.config)
+    const input = firstTurn(text, policy)
+    let template
+    try {
+      template = preparePrompt({ responseRoot: this.workspaces.root, workspace, conversation, channel: this.channel })
+    } catch (error) {
+      this.log('warn', 'IM template read failed', errorText(error))
+      return this._finish(task, { ok: false, error: '无法读取会话模板，请联系机器人管理员。' })
+    }
+    const fresh = Boolean(binding.sessionId && (
+      (binding.templateHash && binding.templateHash !== template.hash)
+      || (binding.workspace && binding.workspace !== workspace)
+      || (binding.kind && binding.kind !== conversation.kind)
+      || (binding.principal && binding.principal.isOwner !== conversation.principal.isOwner)
+    ))
+    const session = await this.runtime.start({
+      conversation, workspace, template, text: input,
+      sessionId: fresh ? '' : binding.sessionId || '',
+      fresh,
     })
-    const session = await started
     if (task.status === TASK_STATUS.CANCELED) {
       await this.runtime.cancel(session.sessionId)
       return task
@@ -290,9 +310,13 @@ export class TaskOrchestrator {
     if (session.sessionId) {
       this.store.setConversation(key, {
         ...binding, workspace, sessionId: session.sessionId, key, scheduleOnly: false,
+        templateHash: template.hash, metadata: promptMetadata(conversation),
         principal: conversation.principal, kind: conversation.kind,
         channelId: conversation.channelId, conversationId: conversation.conversationId,
       })
+    }
+    if (fresh && session.sessionId && session.sessionId !== binding.sessionId) {
+      void this.runtime.releaseSession?.(binding.sessionId)
     }
     task.sessionId = session.sessionId || ''
     this._save(task, { status: TASK_STATUS.RUNNING, startedAt: nowIso(this.clock) })
@@ -309,7 +333,7 @@ export class TaskOrchestrator {
     this.timers.add(timer)
     task._timeoutTimer = timer
     const completion = session.result
-      .then(result => this._completeTask(task, session, result, text))
+      .then(result => this._completeTask(task, session, result, input, policy, template))
       .catch(error => this._finish(task, { ok: false, error: errorText(error) }))
     try {
       return await Promise.race([completion, detached.promise])
@@ -381,8 +405,12 @@ export class TaskOrchestrator {
   async _notifyBackground(task) {
     if (task._backgroundNotified) return
     task._backgroundNotified = true
+    const title = String(task.alias || '').trim() || task.command
+    const line = title.split(/[\r\n\u2028\u2029]/u, 1)[0].replace(/\s+/g, ' ').trim()
+    const chars = Array.from(line)
+    const label = chars.length > 40 ? chars.slice(0, 40).join('') + '…' : line
     await this.send(task.conversation, {
-      text: `${task.forkMode === 'new_session' ? '任务转后台处理' : this.config.branchNotice}（Job ID: ${task.id}）`,
+      text: `「${label}」${this.config.branchNotice}，branch jobID = ${task.id}`,
     }).catch(error => this.log('warn', 'background notice failed', errorText(error)))
   }
 
@@ -390,9 +418,7 @@ export class TaskOrchestrator {
     this._clearTaskTimers(task.id)
     this._startProgress(task)
     task._detach?.()
-    if (task.forkMode === 'new_session' || task.forkTrigger === 'timeout') {
-      void this._notifyBackground(task)
-    }
+    void this._notifyBackground(task)
   }
 
   async _activateNewSession(task, { alias = '', trigger = 'agent' } = {}) {
@@ -495,61 +521,58 @@ export class TaskOrchestrator {
     })
   }
 
-  async _completeTask(task, session, initial, originalText) {
-    let currentSession = session
-    let current = initial
-    let sessionRetried = false
+  async _completeTask(task, session, current, originalText, policy, template) {
     const maxCorrections = Math.max(0, Number(this.config.formatCorrectionAttempts ?? 2))
-    for (let correction = 0; correction <= maxCorrections; correction += 1) {
-      if (task.status === TASK_STATUS.CANCELED) return task
+    let corrections = 0
+    let restarted = false
+    let round = 1
+    while (!this.stopped && task.status !== TASK_STATUS.CANCELED) {
       if (!current?.ok) {
-        if (task.runtimeType === TASK_TYPES.BRANCH || task.status === TASK_STATUS.CANCELED) return this._finish(task, { ok: false, error: current?.error || 'task failed' })
-        if (!sessionRetried && Number(this.config.sessionRetries ?? 1) > 0) {
-          sessionRetried = true
-          try {
-            currentSession = await this._restartSession(task, originalText)
-            current = await currentSession.result
-            continue
-          } catch (error) {
-            return this._finish(task, { ok: false, error: errorText(error) })
-          }
+        // Replaying the original input after a continuation could repeat side effects.
+        if (round !== 1 || restarted || task.runtimeType === TASK_TYPES.BRANCH || !(Number(this.config.sessionRetries) > 0)) {
+          return this._finish(task, { ok: false, error: current?.error || 'task failed' })
         }
-        return this._finish(task, { ok: false, error: current?.error || 'task failed' })
+        restarted = true
+        session = await this._restartSession(task, originalText, template)
+        current = await session.result
+        continue
       }
       const parsed = parseFinalAnswer(current.text)
-      if (parsed.ok) {
-        return this._finish(task, { ok: true, answer: parsed.answer })
-      }
-      if (correction >= maxCorrections) {
-        return this._finish(task, { ok: false, error: '模型回复格式错误：无法解析 final_answer' })
+      let followup
+      if (!parsed.ok) {
+        if (corrections >= maxCorrections) {
+          return this._finish(task, { ok: false, error: '模型回复格式错误：无法解析 final_answer' })
+        }
+        corrections++
+        followup = FINAL_ANSWER_CORRECTION
+      } else {
+        const { answer } = parsed
+        followup = nextTurn(answer, round, policy)
+        if (!followup) return this._finish(task, { ok: true, answer })
+        if (answer.action) {
+          await this.send(task.conversation, answerPayload(answer))
+            .catch(error => this.log('warn', 'progress delivery failed', errorText(error)))
+        }
+        if (this.stopped || task.status === TASK_STATUS.CANCELED) return task
+        round++
+        corrections = 0
       }
       try {
-        currentSession = await currentSession.followup(FINAL_ANSWER_CORRECTION)
-        current = await currentSession.result
+        session = await session.followup(followup)
+        current = await session.result
       } catch (error) {
-        if (task.runtimeType === TASK_TYPES.BRANCH || task.status === TASK_STATUS.CANCELED) return this._finish(task, { ok: false, error: errorText(error) })
-        if (!sessionRetried && Number(this.config.sessionRetries ?? 1) > 0) {
-          sessionRetried = true
-          try {
-            currentSession = await this._restartSession(task, originalText)
-            current = await currentSession.result
-            continue
-          } catch (retryError) {
-            return this._finish(task, { ok: false, error: errorText(retryError) })
-          }
-        }
-        return this._finish(task, { ok: false, error: errorText(error) })
+        current = { ok: false, error: errorText(error) }
       }
     }
-    return this._finish(task, { ok: false, error: '模型回复格式错误' })
+    return task
   }
 
-  async _restartSession(task, text) {
+  async _restartSession(task, text, template) {
     const next = await this.runtime.start({
       conversation: task.conversation,
       workspace: task.workspace,
       sessionId: '',
-      text,
+      template, text,
       fresh: true,
     })
     task.sessionId = next.sessionId || ''

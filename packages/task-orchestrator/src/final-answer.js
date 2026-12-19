@@ -17,7 +17,7 @@ export const FINAL_ANSWER_SECTION = `## IM 回复格式（唯一输出格式）
 - reply_text：发给用户的普通文字。
 - files：当前会话工作目录内的文件路径数组。
 - images：图片路径或结构化图表数据数组。
-- continue：本轮结束后是否继续（默认 false）。
+- continue 为 true 时会在同一会话自动执行下一轮，action 为 false 时可静默继续。任务完成后将 continue 设为 false。
 - 不要输出 JSON 之外的文字，不要使用 Markdown 代码块。`
 
 function asBool(value, fallback = false) {

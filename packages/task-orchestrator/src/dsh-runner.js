@@ -1,20 +1,6 @@
 import { spawn } from 'node:child_process'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
-import { workerPatch } from './model-patch.js'
-import { FINAL_ANSWER_SECTION } from './final-answer.js'
-import { SCHEDULE_CLI_SECTION } from './scheduled.js'
-
-export function readSystemPrompt(cwd) {
-  try {
-    const root = fs.readFileSync(path.join(cwd, '.im-bot-root'), 'utf8').trim()
-    const file = path.join(root || cwd, 'system_prompt.md')
-    return `${fs.readFileSync(file, 'utf8')}\n\n${FINAL_ANSWER_SECTION}\n\n${SCHEDULE_CLI_SECTION}`
-  } catch {
-    return `${FINAL_ANSWER_SECTION}\n\n${SCHEDULE_CLI_SECTION}`
-  }
-}
+import { prepareWorker } from './worker-state.js'
+import { scheduledSystemPrompt } from './scheduled.js'
 
 function parseNdjson(text) {
   let final = null
@@ -30,47 +16,54 @@ function parseNdjson(text) {
 }
 
 export async function runHeadless({
-  cwd,
+  cwd, responseRoot, conversationId,
   prompt,
   systemPrompt = '',
   permissionMode = 'workspace-write',
   timeoutMs = 30 * 60 * 1000,
-  onChild = null, selection, profile,
+  onChild = null, selection, profile = 'web',
 } = {}) {
   const cli = process.env.DSH_BIN || process.argv[1] || 'dsh'
+  const env = { ...process.env, DSH_PROFILE: 'headless' }
+  delete env.DSH_PROFILE_DIR
   const args = [
     '--profile', 'headless', '--json',
     '--permission-mode', permissionMode,
     '--approval-policy', 'never',
+    '--', prompt,
   ]
-  // DSH 0.3 headless accepts task text, but has no --append-prompt flag.
-  args.push('--', [systemPrompt, prompt].filter(Boolean).join('\n\n'))
-  if (!selection) return spawnHeadless()
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-im-worker-'))
-  try {
-    const file = path.join(folder, 'model.patch.yml')
-    fs.writeFileSync(file, JSON.stringify(workerPatch(profile, selection)), { mode: 0o600 })
-    args.splice(2, 0, '--patch', file)
-    return await spawnHeadless()
-  } finally {
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
+  if (!systemPrompt && !selection) return spawnHeadless()
 
-  function spawnHeadless() {
+  const state = await prepareWorker({ cwd, responseRoot, conversationId, profile, selection, systemPrompt })
+  let result
+  try {
+    args.splice(2, 0, '--patch', state.patch)
+    const loaded = Promise.withResolvers()
+    result = spawnHeadless(loaded.resolve)
+    // Reuse the paths only after the agent plugin took its in-memory copy.
+    // If no plugin acknowledged startup, wait for the process to exit.
+    await Promise.race([loaded.promise, result])
+  } finally {
+    state.release()
+  }
+  return result
+
+  function spawnHeadless(loaded) {
     return new Promise(resolve => {
       let stdout = ''
       let stderr = ''
       let done = false
-      const child = spawn(process.execPath, [cli, ...args], {
-        cwd,
-        env: (() => {
-          const env = { ...process.env, DSH_PROFILE: 'headless' }
-          delete env.DSH_PROFILE_DIR
-          return env
-        })(),
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      })
+      const stdio = ['ignore', 'pipe', 'pipe']
+      if (systemPrompt) {
+        stdio.push('pipe')
+        env.DSH_IM_READY_FD = '3'
+      }
+      const child = spawn(process.execPath, [cli, ...args], { cwd, env, stdio, windowsHide: true })
+      if (systemPrompt) {
+        const ready = child.stdio[3]
+        ready?.once('data', chunk => { if (chunk.toString() === 'ready') loaded() })
+        ready?.on('error', () => {}) // Failed startup falls back to child exit.
+      }
       try { onChild?.(child) } catch {}
       const finish = result => {
         if (done) return
@@ -78,15 +71,17 @@ export async function runHeadless({
         clearTimeout(timer)
         resolve(result)
       }
+      let timedOut = false
       const timer = setTimeout(() => {
+        timedOut = true
         try { child.kill('SIGKILL') } catch {}
-        finish({ ok: false, error: 'headless task timed out' })
       }, timeoutMs)
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', chunk => { stdout += chunk })
       child.stderr.on('data', chunk => { stderr += chunk })
       child.on('error', error => finish({ ok: false, error: error.message }))
       child.on('close', code => {
+        if (timedOut) return finish({ ok: false, error: 'headless task timed out' })
         const final = parseNdjson(stdout)
         if (code !== 0) return finish({ ok: false, error: (stderr || `dsh exited ${code}`).slice(-1000) })
         if (!final || final.reason?.kind === 'error') {
@@ -101,6 +96,6 @@ export async function runHeadless({
 export async function runScheduledDsh(options = {}) {
   return runHeadless({
     ...options,
-    systemPrompt: options.systemPrompt || readSystemPrompt(options.cwd),
+    systemPrompt: options.systemPrompt || scheduledSystemPrompt(),
   })
 }

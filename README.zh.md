@@ -270,21 +270,22 @@ responseRoot: /srv/lark-bot/workspaces
 /srv/lark-bot/workspaces/lark/ou_xxx/
 ```
 
-模板 prompt 放在：
+### 动态 Prompt
 
-```text
-/srv/lark-bot/workspaces/system_prompt.md
-```
+每个机器人的 `responseRoot` 都可以单独设置模板。以 `/srv/lark-bot/workspaces` 为例，按需创建下面的文件。
 
-目录下还可以放：
+| 文件 | 生效范围 |
+| --- | --- |
+| `user/system_prompt.md` | Owner 和普通私聊 |
+| `group/system_prompt.md` | 群聊，包括私聊式群聊 |
+| `system_prompt.md` | 未设置对应分类模板时共用 |
+| `lark/oc_xxx/personal_prompt.md` | 只追加到这个会话的模板 |
 
-```text
-/srv/lark-bot/workspaces/base-env/
-```
+在模板里可以写「当前群是 {{group_name}}，今天是 {{date}}，文件放在 {{工作目录}}」。修改生效中的模板后，下一条新消息自动开启新的 DSH session，聊天记录和工作区文件保留。时间、群名和发言人变化会更新提示词，沿用当前 session。更多变量与续轮规则见 [IM 续轮和会话模板](docs/im-web.md#im-续轮和会话模板)。
 
-`base-env` 是初始化模板。other 私聊和群聊第一次创建自己的 workspace 时，会把 `base-env` 下的所有内容复制过去；owner 私聊不会复制。
+定时任务和耗时归类共用该机器人 `state/prompts/<Chat ID>/` 下的 `prompt.md` 和 `worker.patch.yml`。两个文件保留最近一次启动的内容。同一聊天的任务在读取完配置后可以并发，其他聊天独立运行。普通 IM 消息直接使用当前 Agent 的提示词。
 
-每个会话目录会记录 `.im-bot-root`，Agent 的 system prompt 会读取该根目录下的 `system_prompt.md`。修改模板后，已有会话会在下一次 prompt 组装时读取新模板。
+`base-env/` 仅在普通私聊和群聊首次创建工作区时复制，Owner 私聊不复制。需要持续调整已有会话时，可以让 Owner 修改对应的 `personal_prompt.md`。
 
 ## lark-cli HOME 隔离
 
@@ -337,10 +338,10 @@ B 承接下一轮用户消息
 首轮没有 completed turn 时：清空 active session，下一条消息自然新建 B
 ```
 
-首轮 fallback 会向用户发送：
+主动调用 `branch_fork` 和前台满 5 分钟自动切换成功后，机器人都会在原对话发送一次通知。首轮没有完整历史时也一样。任务名优先使用 `alias`，否则取用户消息首行，最多展示 40 个字符。
 
 ```text
-任务转后台处理（Job ID: ...）
+「汇总上周销售数据」任务转后台执行，branch jobID = task_…
 ```
 
 每次 branch 完成会刷新会话目录下的：

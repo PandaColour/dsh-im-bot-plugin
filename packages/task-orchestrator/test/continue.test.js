@@ -1,0 +1,128 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { TaskOrchestrator } from '../src/orchestrator.js'
+import { MemoryStore } from '../src/store.js'
+
+const answer = (text, more) => ({ action: Boolean(text), reply_text: text, continue: more })
+const result = value => ({ ok: true, text: typeof value === 'string' ? value : JSON.stringify(value) })
+const group = { channelId: 'lark', conversationId: 'g', messageId: 'one', kind: 'group', text: '帮我查一下', senderId: 'u' }
+
+function setup(t, responses, config = {}) {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'im-rounds-'))
+  const sent = [], turns = [], starts = []
+  const channel = { id: 'lark', group: { privateGroups: [] }, async send(_, p) { sent.push(p) } }
+  const session = (id, text) => {
+    turns.push({ id, text })
+    const response = responses[turns.length - 1]
+    return {
+      sessionId: id,
+      result: response?.promise || Promise.resolve(response?.ok === false ? response : result(response)),
+      followup: async next => session(id, next),
+    }
+  }
+  const runtime = {
+    async start(input) { starts.push(input); return session(input.sessionId || 'A', input.text) },
+    async cancel() {},
+  }
+  const bot = new TaskOrchestrator({
+    channel, runtime, store: new MemoryStore(), config,
+    workspaces: { ensure: async () => workspace },
+    branch: { available: true, fork: async () => 'B' },
+  })
+  t.after(async () => { await bot.shutdown(); fs.rmSync(workspace, { recursive: true, force: true }) })
+  return { bot, sent, turns, channel, starts }
+}
+
+for (const more of [undefined, false]) {
+  test('normal group first reply promising work continues once even with continue=' + more, async t => {
+    const { bot, turns, sent, starts } = setup(t, [answer('收到，下一轮我会查数据', more), answer('仍在处理中')])
+    const job = await bot.handleIncoming(group)
+    assert.equal(turns.length, 2)
+    assert.equal(starts.length, 1)
+    assert.match(turns[0].text, /"continue": true/)
+    assert.match(turns[1].text, /执行任务/)
+    assert.equal(job.command, group.text)
+    assert.equal(job.status, 'done')
+    assert.deepEqual(sent.map(s => s.text), ['收到，下一轮我会查数据', '仍在处理中'])
+    assert.equal(bot.store.listTasks().length, 1)
+  })
+}
+
+test('ordinary group small talk ends immediately', async t => {
+  const { bot, turns } = setup(t, [answer('不用谢！', false)])
+  await bot.handleIncoming(group)
+  assert.equal(turns.length, 1)
+  assert.match(turns[0].text, /快速回复/)
+})
+
+for (const style of ['private', 'privateGroup', 'setGroup']) {
+  test(style + ' skips automatic promise and first-round hint, supports explicit silent continuation', async t => {
+    const { bot, turns, channel, sent } = setup(t, [answer('正在处理'), answer('', true), answer('完成')])
+    const incoming = { ...group, kind: style === 'private' ? 'private' : 'group' }
+    if (style === 'privateGroup') channel.group.privateGroups = ['g']
+    if (style === 'setGroup') { delete channel.group; channel.privateGroups = new Set(['g']) }
+    await bot.handleIncoming(incoming)
+    assert.equal(turns.length, 1)
+    assert.equal(turns[0].text, incoming.text)
+    await bot.handleIncoming({ ...incoming, messageId: 'two' })
+    assert.equal(turns.length, 3)
+    assert.deepEqual(sent.map(s => s.text), ['正在处理', '完成'])
+  })
+}
+
+test('corrections stay separate from the business round cap and intermediate replies send once', async t => {
+  const { bot, turns, sent } = setup(t, [
+    'bad', { ...answer('处理中', true), files: ['a'] }, 'bad', answer('结果', true), answer('多余'),
+  ], { maxContinueRounds: 2, formatCorrectionAttempts: 1 })
+  await bot.handleIncoming(group)
+  assert.equal(turns.length, 4)
+  assert.match(turns[1].text, /格式纠正/)
+  assert.match(turns[3].text, /格式纠正/)
+  assert.deepEqual(sent.map(p => p.text), ['处理中', '结果'])
+  assert.deepEqual(sent[0].files, ['a'])
+})
+
+test('defaults to five business rounds and never retries the original task after partial delivery', async t => {
+  const first = setup(t, Array(7).fill(answer('继续', true)))
+  await first.bot.handleIncoming(group)
+  assert.equal(first.turns.length, 5)
+  const second = setup(t, [answer('收到', true), { ok: false, error: 'oops' }])
+  const job = await second.bot.handleIncoming(group)
+  assert.equal(job.status, 'failed')
+  assert.equal(second.starts.length, 1)
+  assert.equal(second.sent.filter(p => p.text === '收到').length, 1)
+})
+
+test('branch continues on A, B handles new work, cancellation stops further turns', async t => {
+  const pending = Promise.withResolvers()
+  const { bot, turns, sent } = setup(t, [answer('收到', true), pending, answer('B 的回答')])
+  const a = bot.handleIncoming(group)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(turns.length, 2)
+  const fork = await bot.forkForSession('A')
+  assert.equal(fork.activated, true)
+  const job = await a
+  await bot.handleIncoming({ ...group, messageId: 'two' })
+  await bot.cancel(job.id)
+  pending.resolve(result(answer('不应发送', true)))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(turns.map(turn => turn.id), ['A', 'A', 'B'])
+  assert.equal(bot.store.getConversation('lark:g').sessionId, 'B')
+  assert.equal(job.status, 'canceled')
+  assert.ok(!sent.some(p => p.text === '不应发送'))
+})
+
+test('the configured business round cap stays between one and ten', async t => {
+  const replies = Array(12).fill(answer('继续', true))
+  const single = setup(t, replies, { maxContinueRounds: 0 })
+  await single.bot.handleIncoming(group)
+  assert.equal(single.turns.length, 1)
+  assert.equal(single.turns[0].text, group.text)
+  const many = setup(t, replies, { max_continue_rounds: 99 })
+  await many.bot.handleIncoming(group)
+  assert.equal(many.turns.length, 10)
+  assert.match(many.turns[9].text, /最后一轮/)
+})

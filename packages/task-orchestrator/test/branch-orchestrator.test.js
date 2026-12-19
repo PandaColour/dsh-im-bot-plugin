@@ -47,6 +47,7 @@ test('agent fork switches the next-turn binding while A keeps running', async ()
   assert.equal(result.forkedSessionId, 'session-B')
   assert.equal(store.getConversation('test:chat').sessionId, 'session-B')
   assert.equal(store.listTasks({ conversationKey: 'test:chat' })[0].runtimeType, 'branch')
+  assert.deepEqual(channel.sent, [{ text: `「long」任务转后台执行，branch jobID = ${result.jobId}` }])
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
   const task = await pending
   await waitFor(() => task.status === 'done')
@@ -86,7 +87,8 @@ test('branch fork limit returns activated=false without failing A', async () => 
   const result = await orchestrator.forkForSession('session-A', { trigger: 'agent' })
   assert.equal(result.activated, false)
   assert.equal(result.reason, 'branch_limit')
-  assert.equal(channel.sent.filter(item => item.text?.includes('长时间任务')).length, 1)
+  assert.equal(channel.sent.length, 1)
+  assert.match(channel.sent[0].text, /长时间任务/)
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'ok' }) })
   await pending
 })
@@ -124,6 +126,7 @@ test('concurrent agent fork and timeout use one lock and create only one child',
   assert.equal(forks, 1)
   assert.equal(results.filter(item => item.activated && !item.already).length, 1)
   assert.ok(results.some(item => item.already === true))
+  assert.deepEqual(channel.sent, [{ text: `「slow」任务转后台执行，branch jobID = ${results[0].jobId}` }])
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
   await pending
 })
@@ -161,7 +164,7 @@ test('first turn without a completed turn clears the binding and creates B next 
   assert.equal(store.getConversation('test:chat').sessionId, '')
   assert.equal(forks, 0)
   assert.equal(channel.sent.length, 1)
-  assert.match(channel.sent[0].text, /任务转后台处理/)
+  assert.equal(channel.sent[0].text, `「first long task」任务转后台执行，branch jobID = ${task.id}`)
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
   await pending
 })
@@ -190,6 +193,7 @@ for (const first of [false, true]) {
     const a = bot.handleIncoming({ ...incoming, messageId: 'a', text: 'long' })
     await waitFor(() => jobs.length === 1)
     const branch = await bot.forkForSession('s0')
+    assert.deepEqual(sent, [`「long」任务转后台执行，branch jobID = ${branch.jobId}`])
     const b = bot.handleIncoming({ ...incoming, messageId: 'b', text: 'next' })
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(jobs.length, 2)

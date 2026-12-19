@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { messageText } from './contracts.js'
+import { FINAL_ANSWER_SECTION } from './final-answer.js'
 import { SCHEDULE_CLI_SECTION } from './scheduled.js'
 import { registerTaskTools } from './tools.js'
 import { runHeadless } from './dsh-runner.js'
@@ -18,35 +18,13 @@ function textOfMessage(message) {
     .join('\n')
 }
 
-const FINAL_ANSWER_SECTION = `## IM 回复格式（唯一输出格式）
-整轮回复只输出一个 JSON 对象，作为最终回复：
-{"action": true, "reply_text": "...", "files": [], "images": [], "continue": false}
-
-- action：布尔值。true = 回复；false = 不发送。
-- reply_text：发给用户的普通文字。
-- files：当前会话工作目录内的文件路径数组。
-- images：图片路径或结构化图表数据数组。
-- continue：本轮结束后是否继续（默认 false）。
-- 不要输出 JSON 之外的文字，不要使用 Markdown 代码块。`
-
-function readResponseTemplate(context) {
-  const cwd = context?.agent?.session?.header?.cwd || context?.agent?.session?.meta?.cwd || context?.agent?.session?.cwd || ''
-  if (!cwd) return ''
-  try {
-    const root = fs.readFileSync(path.join(cwd, '.im-bot-root'), 'utf8').trim()
-    return fs.readFileSync(path.join(root || cwd, 'system_prompt.md'), 'utf8')
-  } catch {
-    try { return fs.readFileSync(path.join(cwd, 'system_prompt.md'), 'utf8') } catch { return '' }
-  }
-}
-
-function installImPrompt(agentCtx) {
+function installImPrompt(agentCtx, render) {
   if (!agentCtx?.systemPrompt?.section) return
   agentCtx.systemPrompt.section({
     name: 'im-bot:response-template',
     order: 1200,
     interpolate: false,
-    text: context => readResponseTemplate(context),
+    text: render,
   })
   agentCtx.systemPrompt.section({
     name: 'im-bot:final-answer-format',
@@ -155,6 +133,7 @@ export class DshAgentRuntime {
     this.models = models
     this.profile = profile
     this.bindings = new Map()
+    this.templates = new Map()
     this.logger = logger
     this.handles = new Map()
     this.active = new Map()
@@ -175,7 +154,7 @@ export class DshAgentRuntime {
   }
 
   setupIm(agentCtx, id) {
-    installImPrompt(agentCtx)
+    installImPrompt(agentCtx, () => this.templates.get(id)?.text || '')
     if (this.hub) agentCtx.systemPrompt?.section({
       name: 'im-bot:owner-events', order: 1210, interpolate: false,
       text: () => ownerEventGuide(this.hub, this.bindings.get(id)),
@@ -183,8 +162,9 @@ export class DshAgentRuntime {
     if (this.hub) agentCtx.effect(() => registerTaskTools(agentCtx, this.hub))
   }
 
-  async ensureSession({ workspace, sessionId = '', fresh = false, conversation, selection } = {}) {
+  async ensureSession({ workspace, sessionId = '', fresh = false, conversation, selection, template } = {}) {
     const id = !fresh && sessionId ? sessionId : randomUUID()
+    if (template) this.templates.set(id, { template, text: template.render(id) })
     if (conversation) this.bindings.set(id, { ...conversation, workspace })
     let handle = this.handles.get(id)
     if (!handle) {
@@ -235,6 +215,8 @@ export class DshAgentRuntime {
     const childId = randomUUID()
     const conversation = this.bindings.get(sourceSessionId)
     if (conversation) this.bindings.set(childId, conversation)
+    const template = this.templates.get(sourceSessionId)?.template
+    if (template) this.templates.set(childId, { template, text: template.render(childId) })
     const selection = this.models?.current(conversation?.channelId)
     const agentPreset = recordedPreset(this.ctx, source) ?? await resolveDefaultPreset(this.ctx)
     const handle = await this.ctx.agents.create({
@@ -270,40 +252,38 @@ export class DshAgentRuntime {
     }
   }
 
-  async start({ workspace, sessionId = '', text, fresh = false, conversation }) {
+  async start({ workspace, sessionId = '', text, fresh = false, conversation, template }) {
     const selection = this.models?.current(conversation?.channelId)
-    const id = await this.ensureSession({ workspace, sessionId, fresh, conversation, selection })
-    const handle = this.handles.get(id)
-    const agent = handle.agent
-    let resolve
-    let reject
-    const result = new Promise((res, rej) => { resolve = res; reject = rej })
-    this.active.set(id, { resolve, reject, texts: [], fresh })
-    try {
-      // Cached and restored agents may already have a durable model/selection.
-      if (selection) agent.model.select(selection)
-      agent.followup(userMessage(text))
-    } catch (error) {
-      this.active.delete(id)
-      throw error
-    }
-    return {
-      sessionId: id,
-      result,
-      followup: text => this._followup(id, text),
-      cancel: () => agent.cancel({ kind: 'user' }),
-    }
+    const id = await this.ensureSession({ workspace, sessionId, fresh, conversation, selection, template })
+    return this._followup(id, text, selection)
   }
 
-  async _followup(sessionId, text) {
-    const handle = this.handles.get(sessionId)
-    if (!handle) throw new Error(`agent session is not live: ${sessionId}`)
-    let resolve
-    let reject
-    const result = new Promise((res, rej) => { resolve = res; reject = rej })
-    this.active.set(sessionId, { resolve, reject, texts: [] })
-    handle.agent.followup(userMessage(text))
-    return { sessionId, result, followup: next => this._followup(sessionId, next), cancel: () => handle.agent.cancel({ kind: 'user' }) }
+  async _followup(sessionId, text, selection) {
+    const agent = this.handles.get(sessionId)?.agent
+    if (!agent) throw new Error(`agent session is not live: ${sessionId}`)
+    const { promise: result, resolve } = Promise.withResolvers()
+    const turn = { resolve, texts: [], waiting: true }
+    this.active.set(sessionId, turn)
+    try {
+      // turn/end fires before the DSH driver retires. A synchronous followup
+      // at that boundary can stay in the inbox without a new driver.
+      await agent.whenIdle?.()
+      if (this.active.get(sessionId) === turn) {
+        turn.waiting = false
+        if (selection) agent.model.select(selection)
+        agent.followup(userMessage(text))
+      }
+    } catch (error) {
+      if (this.active.get(sessionId) === turn) this.active.delete(sessionId)
+      throw error
+    }
+    const followup = next => {
+      // Render once per turn, so tool calls within it see a stable system prompt.
+      const entry = this.templates.get(sessionId)
+      if (entry) entry.text = entry.template.render(sessionId)
+      return this._followup(sessionId, next)
+    }
+    return { sessionId, result, followup, cancel: () => this.cancel(sessionId) }
   }
 
   async cancel(sessionId) {
@@ -316,6 +296,16 @@ export class DshAgentRuntime {
     }
   }
 
+  async releaseSession(id) {
+    if (this.active.has(id) || this.watchers.has(id)) return
+    const handle = this.handles.get(id)
+    if (!handle) return
+    this.handles.delete(id)
+    this.templates.delete(id)
+    this.bindings.delete(id)
+    try { await handle.dispose() } catch (error) { this.logger.warn('IM agent disposal failed', error) }
+  }
+
   async shutdown() {
     for (const dispose of this.disposers.splice(0)) {
       try { dispose() } catch {}
@@ -325,6 +315,7 @@ export class DshAgentRuntime {
     }
     this.handles.clear()
     this.bindings.clear()
+    this.templates.clear()
     this.active.clear()
     this.watchers.clear()
     this.watcherTexts.clear()
@@ -334,6 +325,7 @@ export class DshAgentRuntime {
     const id = session?.id
     if (!id) return
     const active = this.active.get(id)
+    if (active?.waiting) return
     if (event?.type === 'assistant/message') {
       const text = textOfMessage(event.data?.message)
       if (!text.trim()) return

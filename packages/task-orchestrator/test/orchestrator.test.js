@@ -103,18 +103,49 @@ test('timeout forks a branch session and A still delivers its result', async () 
     async fork(input) { forked.push(input); return 'child-session' },
   }
   const { orchestrator, channel, calls, store } = makeOrchestrator({ foregroundSeconds: 0.01, branch })
-  const pending = orchestrator.handleIncoming(message('slow', 'm3'))
+  const title = '周报'.repeat(19) + '📊📅'
+  const pending = orchestrator.handleIncoming(message(title + '更多内容\n附件说明', 'm3'))
   await waitFor(() => calls.length === 1)
   await waitFor(() => forked.length === 1)
   const task = await pending
   assert.equal(task.runtimeType, 'branch')
   assert.equal(task.forkedSessionId, 'child-session')
   assert.equal(store.getConversation('test:chat-1').sessionId, 'child-session')
-  assert.match(channel.sent[0].payload.text, /运行时间长/)
+  assert.equal(channel.sent.length, 1)
+  assert.equal(channel.sent[0].conversation.conversationId, 'chat-1')
+  assert.equal(channel.sent[0].payload.text, `「${title}…」任务转后台执行，branch jobID = ${task.id}`)
   calls[0].resolve({ ok: true, text: answer('later') })
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(orchestrator.status(task.id).status, 'done')
   assert.equal(channel.sent.at(-1).payload.text, 'later')
+})
+
+test('slow branch notice does not block the next message or repeat on a second fork', async t => {
+  const branch = { available: true, async fork() { return 'child' } }
+  const { orchestrator, channel, calls } = makeOrchestrator({ branch })
+  const notice = deferred()
+  t.after(() => orchestrator.shutdown())
+  const sent = []
+  channel.send = async (_, payload) => {
+    sent.push(payload.text)
+    if (payload.text.includes('branch jobID')) await notice.promise
+  }
+  const a = orchestrator.handleIncoming(message('整理周报\n内部备注', 'a'))
+  await waitFor(() => calls.length === 1)
+  const b = orchestrator.handleIncoming(message('继续聊天', 'b'))
+  const fork = orchestrator.forkForSession('session-1', { alias: '   ' })
+  await waitFor(() => calls.length === 2)
+  assert.equal(calls[1].input.sessionId, 'child')
+  const { jobId } = await fork
+  assert.equal((await orchestrator.forkForSession('session-1')).already, true)
+  calls[1].resolve({ ok: true, text: answer('B 完成') })
+  await b
+  assert.deepEqual(sent, [`「整理周报」任务转后台执行，branch jobID = ${jobId}`, 'B 完成'])
+  notice.resolve()
+  calls[0].resolve({ ok: true, text: answer('A 完成') })
+  await a
+  await waitFor(() => sent.at(-1) === 'A 完成')
+  assert.equal(sent.length, 3)
 })
 
 test('duplicate incoming message is ignored', async () => {
@@ -162,6 +193,11 @@ test('group removal cancels active tasks and deletes the group workspace', async
     }
     const workspace = await workspaces.ensure(conversation)
     fs.writeFileSync(path.join(workspace, 'note.txt'), 'x')
+    const state = path.join(dir, 'state/prompts/oc_gone')
+    fs.mkdirSync(state, { recursive: true })
+    fs.writeFileSync(path.join(state, 'worker.patch.yml'), '[]')
+    fs.writeFileSync(path.join(state, 'prompt.md'), 'private')
+    fs.writeFileSync(path.join(state, 'keep.txt'), 'unrelated')
     store.setConversation('lark:oc_gone', {
       ...conversation, key: 'lark:oc_gone', workspace, sessionId: 's1',
     })
@@ -174,6 +210,9 @@ test('group removal cancels active tasks and deletes the group workspace', async
     })
     assert.equal(result.removed, true)
     assert.equal(fs.existsSync(workspace), false)
+    assert.equal(fs.existsSync(path.join(state, 'prompt.md')), false)
+    assert.equal(fs.existsSync(path.join(state, 'worker.patch.yml')), false)
+    assert.equal(fs.readFileSync(path.join(state, 'keep.txt'), 'utf8'), 'unrelated')
     assert.equal(store.getConversation('lark:oc_gone'), null)
     assert.equal(store.getTask('t1').status, 'canceled')
     assert.deepEqual(runtime.canceled, ['s1'])

@@ -1,0 +1,28 @@
+const FIRST_ROUND = '【本轮要求】现在先快速回复，用一句话说明收到任务和处理计划。需要执行任务时，回复 JSON 必须显式写出 "continue": true，不能省略。把查询、脚本和文件处理放到下一轮。闲聊、感谢等无需执行任务的消息可以直接回答并写 "continue": false。'
+
+// Match a commitment only on the first normal group reply. Private-style
+// groups keep their group identity and only opt out of this interaction.
+const PROMISE = /下一轮(?:我|会|再|先|继续|将|来)|稍后(?:给|回|补|查|发|处理|输出)|马上(?:给|回|查|跑|处理|输出)|待会(?:给|回|查|处理|输出)|(?:还在|仍在|正在)(?:处理|输出|运行|跑|执行)|处理中/u
+
+export function roundPolicy(channel, conversation, config) {
+  const groups = channel.group?.privateGroups ?? channel.privateGroups
+  const privateStyle = groups instanceof Set
+    ? groups.has(conversation.conversationId)
+    : Array.isArray(groups) && groups.includes(conversation.conversationId)
+  const requested = Number(config.maxContinueRounds ?? config.max_continue_rounds)
+  const limit = Number.isFinite(requested) ? Math.min(10, Math.max(1, Math.trunc(requested))) : 5
+  return { limit, groupHint: limit > 1 && conversation.kind === 'group' && !privateStyle }
+}
+
+export function firstTurn(text, policy) {
+  return policy.groupHint ? text + '\n\n' + FIRST_ROUND : text
+}
+
+export function nextTurn(answer, round, policy) {
+  if (round >= policy.limit) return ''
+  if (!answer.continue && !(policy.groupHint && round === 1 && PROMISE.test(answer.reply_text))) return ''
+  const end = round + 1 === policy.limit
+    ? '这是最后一轮，请给出最终结果并写 "continue": false。'
+    : '完成后给出最终结果并写 "continue": false。仍需下一轮时写 "continue": true。'
+  return `【本轮要求】现在执行任务，按最初要求完成工作，不要重复已发送的进度或已执行的操作。第 ${round + 1}/${policy.limit} 轮。${end}`
+}

@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { load, save, withLock } from '../bin/schedule_cli.js'
-import { buildScheduledPrompt } from './scheduled.js'
+import { isOwnerChat, preparePrompt } from './prompt.js'
+import { buildScheduledPrompt, scheduledSystemPrompt } from './scheduled.js'
 import { runScheduledDsh } from './dsh-runner.js'
 import { parseFinalAnswer } from './final-answer.js'
 
@@ -158,12 +159,14 @@ export class ScheduleManager {
       return current
     })
     if (!task) return
-    const owner = conversation.kind === 'private' && conversation.principal?.isOwner
-      && bot.channel.owners?.has(conversation.principal.id)
+    const owner = isOwnerChat(bot.channel, conversation)
     let answer
     let failure
     try {
+      const template = preparePrompt({ responseRoot: bot.workspaces?.root, workspace, conversation, channel: bot.channel, taskOnly: true })
       const result = await this.run({
+        responseRoot: bot.workspaces?.root, conversationId: conversation.conversationId,
+        systemPrompt: scheduledSystemPrompt(template),
         channelId: conversation.channelId,
         cwd: workspace,
         prompt: buildScheduledPrompt({ title: task.title, text: task.command, tool: task.tool, timing: { type: task.type } }),

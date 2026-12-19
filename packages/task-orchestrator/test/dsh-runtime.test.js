@@ -77,3 +77,28 @@ test('new IM agents mount the profile default preset', async () => {
   await ctx.agents.created.setup({}, { session: { id: 'session-x' } })
   assert.deepEqual(mounted, ['standard'])
 })
+
+test('silent followup waits until the previous driver retires and respects cancellation while waiting', async () => {
+  const ctx = fakeCtx()
+  const runtime = new DshAgentRuntime(ctx)
+  const first = await runtime.start({ workspace: '/tmp/turn', text: 'initial' })
+  const id = first.sessionId
+  const end = () => ctx.listeners[0].fn({ id }, { type: 'turn/end', data: {} })
+  end()
+  const idle = Promise.withResolvers()
+  ctx.handle.agent.whenIdle = () => idle.promise
+  const pending = first.followup('silent')
+  await Promise.resolve()
+  assert.equal(ctx.handle.agent.last.content[0].text, 'initial')
+  idle.resolve()
+  const second = await pending
+  assert.equal(ctx.handle.agent.last.content[0].text, 'silent')
+  end()
+  const waiting = Promise.withResolvers()
+  ctx.handle.agent.whenIdle = () => waiting.promise
+  const canceled = second.followup('never')
+  await runtime.cancel(id)
+  waiting.resolve()
+  assert.equal((await (await canceled).result).error, 'canceled')
+  assert.equal(ctx.handle.agent.last.content[0].text, 'silent')
+})

@@ -143,7 +143,9 @@ test('only new jobs receive labels, validation failure keeps state and waits an 
 test('each job uses its own pre-trigger history, scoped by thread and bot, without recalled or future messages', async t => {
   const { store, channel, history, workspaces, conversation, doc, add } = fixture(t)
   const prompts = []
-  const runtime = { backgroundFor: () => async ({ prompt }) => {
+  const runtime = { backgroundFor: () => async ({ prompt, responseRoot, conversationId }) => {
+    assert.equal(responseRoot, workspaces.root)
+    assert.equal(conversationId, conversation.conversationId)
     prompts.push(prompt)
     return classified(prompt, '适合提前转后台')
   } }
