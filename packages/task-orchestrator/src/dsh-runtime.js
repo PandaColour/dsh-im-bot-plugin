@@ -8,6 +8,7 @@ import { SCHEDULE_CLI_SECTION } from './scheduled.js'
 import { registerTaskTools } from './tools.js'
 import { runHeadless } from './dsh-runner.js'
 import { BRANCH_SECTION } from './branch-prompt.js'
+import { installMarkdownRead } from './markdown-read.js'
 
 function textOfMessage(message) {
   if (!message) return ''
@@ -154,6 +155,7 @@ export class DshAgentRuntime {
   }
 
   setupIm(agentCtx, id) {
+    installMarkdownRead(agentCtx, id, () => this.bindings.get(id))
     installImPrompt(agentCtx, () => this.templates.get(id)?.text || '')
     if (this.hub) agentCtx.systemPrompt?.section({
       name: 'im-bot:owner-events', order: 1210, interpolate: false,
