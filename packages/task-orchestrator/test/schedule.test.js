@@ -60,7 +60,7 @@ test('scheduler ticks counter, runs headless dsh and sends final answer', async 
   }))
   const runs = []
   const manager = new ScheduleManager(hub, {
-    run: async input => { runs.push(input); return { ok: true, text: JSON.stringify({ action: true, reply_text: 'scheduled result' }) } },
+    run: async input => { runs.push(input); return { ok: true, text: JSON.stringify({ action: true, reply_text: '**scheduled result**' }) } },
   })
   await manager.tick()
   await new Promise(resolve => setTimeout(resolve, 20))
@@ -69,7 +69,8 @@ test('scheduler ticks counter, runs headless dsh and sends final answer', async 
   assert.doesNotMatch(runs[0].prompt, /lark_schedule_cli|IM 回复格式/)
   assert.match(runs[0].systemPrompt, /IM 回复格式/)
   assert.match(runs[0].systemPrompt, /continue 必须为 false/)
-  assert.equal(channel.sent.at(-1).text, 'scheduled result')
+  assert.equal(channel.sent.at(-1).text, '**scheduled result**')
+  assert.equal(channel.sent.at(-1).format, 'markdown')
   const left = JSON.parse(fs.readFileSync(path.join(workspace, 'scheduled.json'), 'utf8'))
   assert.equal(left.tasks.length, 0)
 })

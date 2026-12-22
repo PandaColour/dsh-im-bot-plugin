@@ -5,7 +5,7 @@ import { load, save, withLock } from '../bin/schedule_cli.js'
 import { isOwnerChat, preparePrompt } from './prompt.js'
 import { buildScheduledPrompt, scheduledSystemPrompt } from './scheduled.js'
 import { runScheduledDsh } from './dsh-runner.js'
-import { parseFinalAnswer } from './final-answer.js'
+import { answerPayload, parseFinalAnswer } from './final-answer.js'
 
 const MAX_ONCE_ATTEMPTS = 3
 
@@ -194,9 +194,7 @@ export class ScheduleManager {
       const retry = task.type !== 'once' ? '' : task.fire_count < MAX_ONCE_ATTEMPTS ? '，下一轮重试' : '，已停用'
       await bot.send(conversation, { text: `定时任务失败${retry}：${failure.message}` })
     } else if (answer.action) {
-      await bot.send(conversation, {
-        text: answer.reply_text, files: answer.files, images: answer.images, card: answer.card,
-      })
+      await bot.send(conversation, answerPayload(answer))
     }
   }
 }

@@ -136,59 +136,66 @@ export class DingTalkChannel extends EventEmitter {
     const text = String(payload.text || '').trim()
     if (!text) return
     const webhook = String(conversation.metadata?.sessionWebhook || '')
-    if (webhook) {
-      try {
-        const response = await fetch(webhook, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-acs-dingtalk-access-token': await this._token(),
-          },
-          body: JSON.stringify({
-            msgtype: 'text',
-            text: { content: text },
-            at: conversation.kind === 'group' ? {
-              atUserIds: [conversation.metadata?.senderStaffId].filter(Boolean),
-              isAtAll: false,
-            } : undefined,
-          }),
-        })
-        if (response.ok) return
-      } catch {}
-    }
-    await this._sendApi(conversation, text)
-  }
-
-  async _sendApi(conversation, text) {
+    const markdown = payload.format === 'markdown'
     const token = await this._token()
+    const send = async (url, buildBody) => {
+      if (markdown) {
+        const heading = text.split(/\r?\n/, 1)[0].replace(/^#+\s*|\*\*/g, '')
+        const title = Array.from(heading).slice(0, 48).join('') || '机器人回复'
+        try {
+          return await postMessage(url, token, buildBody(true, { title, text }))
+        } catch (error) {
+          if (!error.formatRejected) throw error
+        }
+      }
+      return postMessage(url, token, buildBody(false, { content: text }))
+    }
+
+    if (webhook) {
+      const at = conversation.kind === 'group' ? {
+        atUserIds: [conversation.metadata?.senderStaffId].filter(Boolean),
+        isAtAll: false,
+      } : undefined
+      try {
+        await send(webhook, (rich, content) => rich
+          ? { msgtype: 'markdown', markdown: content, at }
+          : { msgtype: 'text', text: content, at })
+        return
+      } catch (error) {
+        // An expired webhook can use the API. A timeout may already have delivered the post.
+        if (markdown && !error.webhookExpired) throw error
+      }
+    }
+
     const robotCode = String(conversation.metadata?.robotCode || this.robotCode || '')
     if (!robotCode) throw new Error('DingTalk robotCode is required for API send')
     const scene = conversation.metadata?.dingScene || (conversation.kind === 'group' ? 'group' : 'c2c')
-    const msgParam = JSON.stringify({ content: text })
-    const response = scene === 'group'
-      ? await fetch('https://api.dingtalk.com/v1.0/robot/groupMessages/send', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-acs-dingtalk-access-token': token },
-          body: JSON.stringify({
-            robotCode,
-            openConversationId: conversation.conversationId,
-            msgKey: 'sampleText',
-            msgParam,
-          }),
-        })
-      : await fetch('https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-acs-dingtalk-access-token': token },
-          body: JSON.stringify({
-            robotCode,
-            userIds: [conversation.metadata?.senderStaffId || conversation.conversationId],
-            msgKey: 'sampleText',
-            msgParam,
-          }),
-        })
-    if (!response.ok) {
-      const body = await response.text().catch(() => '')
-      throw new Error(`DingTalk send failed: ${response.status} ${body.slice(-300)}`)
-    }
+    const endpoint = scene === 'group' ? 'groupMessages/send' : 'oToMessages/batchSend'
+    const target = scene === 'group'
+      ? { openConversationId: conversation.conversationId }
+      : { userIds: [conversation.metadata?.senderStaffId || conversation.conversationId] }
+    await send(`https://api.dingtalk.com/v1.0/robot/${endpoint}`, (rich, content) => ({
+      robotCode, ...target, msgKey: rich ? 'sampleMarkdown' : 'sampleText', msgParam: JSON.stringify(content),
+    }))
   }
+}
+
+async function postMessage(url, token, body) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-acs-dingtalk-access-token': token },
+    body: JSON.stringify(body),
+  })
+  const raw = await response.text()
+  let data
+  try { data = JSON.parse(raw) } catch {}
+  // sessionWebhook can reject a message with HTTP 200 and a non-zero errcode.
+  if (response.ok && Number(data?.errcode ?? 0) === 0) return
+  const error = new Error(`DingTalk send failed: ${response.status} ${raw.slice(-300)}`)
+  const invalid = response.ok || [400, 415, 422].includes(response.status)
+  error.formatRejected = response.status === 413
+    || (invalid && /markdown|msgtype|msgKey|msgParam|消息类型|消息格式/i.test(raw))
+  error.webhookExpired = [404, 410].includes(response.status)
+    || (invalid && /webhook.*(?:expired|invalid|过期|失效)/i.test(raw))
+  throw error
 }

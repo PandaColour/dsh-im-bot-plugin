@@ -51,6 +51,15 @@ for (const more of [undefined, false]) {
   })
 }
 
+test('only model replies request Markdown in intermediate and final turns', async t => {
+  const { bot, sent } = setup(t, [answer('**进度**', true), answer('## 结果', false)])
+  await bot.handleIncoming(group)
+  await bot.send(group, { text: '## notification' })
+  assert.deepEqual(sent.map(p => [p.text, p.format]), [
+    ['**进度**', 'markdown'], ['## 结果', 'markdown'], ['## notification', undefined],
+  ])
+})
+
 test('ordinary group small talk ends immediately', async t => {
   const { bot, turns } = setup(t, [answer('不用谢！', false)])
   await bot.handleIncoming(group)

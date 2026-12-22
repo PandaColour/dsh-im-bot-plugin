@@ -122,7 +122,10 @@ export class WecomChannel extends EventEmitter {
   async send(conversation, payload = {}) {
     const text = String(payload.text || '').trim()
     const token = await this._token()
-    if (text) await this._sendBody(conversation, token, { msgtype: 'text', text: { content: text } })
+    if (text) {
+      const msgtype = payload.format === 'markdown' && Buffer.byteLength(text) <= 2048 ? 'markdown' : 'text'
+      await this._sendBody(conversation, token, { msgtype, [msgtype]: { content: text } })
+    }
     for (const file of payload.files || []) {
       const mediaId = await this._upload(file, 'file', token)
       await this._sendBody(conversation, token, { msgtype: 'file', file: { media_id: mediaId } })
@@ -148,6 +151,10 @@ export class WecomChannel extends EventEmitter {
       body: JSON.stringify(body),
     })
     const data = await response.json()
+    if (content.msgtype === 'markdown' && [40008, 45002].includes(Number(data.errcode))) {
+      // The application rejected the message type or its size.
+      return this._sendBody(conversation, token, { msgtype: 'text', text: content.markdown })
+    }
     if (data.errcode) throw new Error(`WeCom send failed: ${data.errcode} ${data.errmsg || ''}`)
     return data
   }

@@ -86,6 +86,30 @@ export function parseFinalAnswer(text) {
   return { ok: false, answer: null }
 }
 
+// Only opt in on clear formatting. Keep platform-specific mentions, media
+// directives and non-web links out of the Markdown rendering path.
+function looksLikeMarkdown(text) {
+  if (/<(?:at\b|qqbot-|@)|!\[|\]\(\s*(?!https?:\/\/)[a-z][\w+.-]*:/i.test(text)) return false
+  return /^ {0,3}(?:#{1,6}|>|[-+*]|\d{1,9}\.)[ \t]+\S/m.test(text)
+    || /^ {0,3}(?:```|~~~)/m.test(text)
+    || /^(?: *\|)? *:?-{3,}:? *\| *:?-{3,}:? *(?:\||$)/m.test(text)
+    || /(?<![\\\w*])(\*{1,3})(?![\s*])[^*\n]+(?<!\s)\1(?![\w*])/.test(text)
+    || /(?<![\\\w])(_{1,2})(?![\s_])[^_\n]+(?<!\s)\1(?!\w)/.test(text)
+    || /(?<!\\)~~(?=\S)[^~\n]+(?<!\s)~~/.test(text)
+    || /(?<!\\)`[^`\n]+`|\[[^\[\]\n]+\]\(https?:\/\/[^\s)]+\)/i.test(text)
+}
+
+export function answerPayload(answer) {
+  const text = String(answer.reply_text || '')
+  return {
+    text,
+    ...(looksLikeMarkdown(text) ? { format: 'markdown' } : {}),
+    files: answer.files || [],
+    images: answer.images || [],
+    card: answer.card || null,
+  }
+}
+
 export function isContextError(error) {
   const code = String(error?.code || '').toUpperCase()
   const message = String(error?.message || error || '')

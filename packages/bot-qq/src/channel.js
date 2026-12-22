@@ -147,8 +147,10 @@ export class QQChannel extends EventEmitter {
       token = await this._token()
       ;({ response, data } = await call())
     }
-    if (!response.ok || data.code) {
-      throw new Error(`QQ API ${method} ${path} failed: ${data.code || response.status} ${data.message || data.raw || ''}`)
+    if (!response.ok || data.code || data.err_code) {
+      const error = new Error(`QQ API ${method} ${path} failed: ${data.code || data.err_code || response.status} ${data.message || data.raw || ''}`)
+      error.code = Number(data.err_code || data.code)
+      throw error
     }
     return data
   }
@@ -274,11 +276,23 @@ export class QQChannel extends EventEmitter {
       const key = msgId || `${scene}:${target}`
       const seq = (this.msgSeq.get(key) || 0) + 1
       this.msgSeq.set(key, seq)
-      const body = { msg_type: 0, content: text, msg_seq: seq }
-      if (msgId) body.msg_id = msgId
-      await this._api(scene === 'group'
+      const ref = { msg_seq: seq }
+      if (msgId) ref.msg_id = msgId
+      const path = scene === 'group'
         ? `/v2/groups/${encodeURIComponent(target)}/messages`
-        : `/v2/users/${encodeURIComponent(target)}/messages`, { method: 'POST', body })
+        : `/v2/users/${encodeURIComponent(target)}/messages`
+      const send = message => this._api(path, { method: 'POST', body: { ...ref, ...message } })
+      const plain = { msg_type: 0, content: text }
+      if (payload.format === 'markdown') {
+        try {
+          await send({ msg_type: 2, markdown: { content: text } })
+        } catch (error) {
+          if (error.code !== 40034012) throw error // Native Markdown not allowed.
+          await send(plain)
+        }
+      } else {
+        await send(plain)
+      }
     }
     if ((payload.files || []).length || (payload.images || []).length) {
       this.emit('log', 'QQ file/image delivery requires rich-media upload; text sent first')

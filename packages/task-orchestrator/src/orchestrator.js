@@ -7,7 +7,7 @@ import {
   messageText,
   nowIso,
 } from './contracts.js'
-import { FINAL_ANSWER_CORRECTION, parseFinalAnswer } from './final-answer.js'
+import { answerPayload, FINAL_ANSWER_CORRECTION, parseFinalAnswer } from './final-answer.js'
 import { preparePrompt, promptMetadata } from './prompt.js'
 import { firstTurn, nextTurn, roundPolicy } from './continue.js'
 import { clearWorkerState } from './worker-state.js'
@@ -754,14 +754,5 @@ function normalizeConversation(message) {
       isOwner: message.kind !== 'group' && Boolean(message.principal?.isOwner),
     },
     metadata: message.metadata || {},
-  }
-}
-
-function answerPayload(answer) {
-  return {
-    text: String(answer.reply_text || ''),
-    files: answer.files || [],
-    images: answer.images || [],
-    card: answer.card || null,
   }
 }

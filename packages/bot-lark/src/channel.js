@@ -147,9 +147,7 @@ export class LarkChannel extends EventEmitter {
   async send(conversation, payload = {}) {
     const chatId = conversation.conversationId
     const text = String(payload.text || '')
-    if (text.trim()) {
-      await this._run(['im', '+messages-send', '--chat-id', chatId, '--as', 'bot', '--text=-'], text)
-    }
+    if (text.trim()) await this._sendText(chatId, text, payload.format)
     for (const file of payload.files || []) {
       await this._run(['im', '+messages-send', '--chat-id', chatId, '--as', 'bot', '--file', String(file)])
     }
@@ -160,6 +158,24 @@ export class LarkChannel extends EventEmitter {
       await this._run(['im', '+messages-send', '--chat-id', chatId, '--as', 'bot',
         '--msg-type', 'interactive', '--content=-'], JSON.stringify(payload.card))
     }
+  }
+
+  async _sendText(chatId, text, format) {
+    const args = ['im', '+messages-send', '--chat-id', chatId, '--as', 'bot']
+    if (format === 'markdown') {
+      // Exact post JSON avoids the CLI's automatic image downloads and heading rewrites.
+      const content = JSON.stringify({ zh_cn: { content: [[{ tag: 'md', text }]] } })
+      const body = JSON.stringify({ receive_id: chatId, msg_type: 'post', content })
+      if (Buffer.byteLength(body) <= 30 * 1024) {
+        try {
+          return await this._run([...args, '--msg-type', 'post', '--content=-'], content)
+        } catch (error) {
+          // Invalid post, oversized request, or a CLI without raw post support.
+          if (!/\b(?:230001|230025)\b|unknown flag: --(?:msg-type|content)|"param":\s*"--(?:msg-type|content)"/i.test(error.message)) throw error
+        }
+      }
+    }
+    return this._run([...args, '--text=-'], text)
   }
 
   _consume(key) {

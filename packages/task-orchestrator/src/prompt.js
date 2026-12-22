@@ -89,7 +89,9 @@ export function preparePrompt({ responseRoot, workspace, conversation, channel, 
     hash,
     render(sessionId = '', now = new Date()) {
       const date = new Intl.DateTimeFormat('sv-SE').format(now)
-      const time = now.toLocaleTimeString('en-GB', { timeZoneName: 'short', hourCycle: 'h23' })
+      const time = now.toLocaleTimeString('en-GB', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short', hourCycle: 'h23',
+      })
       const vars = { ...values, session_id: sessionId, date, now: date + ' ' + time }
       return source.replace(/\{\{\s*([^{}]+?)\s*\}\}/gu, (match, key) =>
         Object.hasOwn(vars, key) && vars[key] != null ? vars[key] : match)

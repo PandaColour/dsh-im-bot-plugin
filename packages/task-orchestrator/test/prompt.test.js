@@ -152,6 +152,8 @@ test('resume reads current template and trusts the configured bot root, never th
   const chat = await send()
   assert.deepEqual(resumed, ['existing'])
   assert.match(chat.text, /绑定模板 existing \d{4}-\d\d-\d\d \d\d:\d\d/)
+  const prompt = preparePrompt({ responseRoot: root, workspace, conversation: group, channel: bot.channel })
+  assert.match(prompt.render('existing', new Date(2026, 0, 1, 8, 5)), /绑定模板 existing 2026-01-01 08:05/)
   assert.doesNotMatch(chat.text, /其他机器人/)
   assert.equal((await send()).id, 'existing')
 })
