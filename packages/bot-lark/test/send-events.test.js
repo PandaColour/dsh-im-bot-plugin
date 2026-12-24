@@ -86,3 +86,24 @@ test('member events only notify the script, bot removal and disband still trigge
   ])
   assert.deepEqual(removed, ['im.chat.member.bot.deleted_v1', 'im.chat.disbanded_v1'])
 })
+
+test('branch replies keep the trigger id, Markdown and stdin, falling back once on recall only', async () => {
+  const bot = new LarkChannel(), calls = []
+  const chat = { conversationId: 'oc_a' }
+  const payload = { text: '**完成**', format: 'markdown', replyTo: 'om_old', files: ['file'] }
+  bot._run = async (args, input) => {
+    calls.push({ args, input })
+    if (calls.length === 1) throw new Error('{"code":230011,"msg":"recalled"}')
+  }
+  await bot.send(chat, payload)
+  assert.deepEqual(calls[0].args, ['im','+messages-reply','--message-id','om_old','--as','bot','--msg-type','post','--content=-'])
+  assert.equal(calls[1].args[1], '+messages-send')
+  assert.equal(calls[0].input, calls[1].input)
+  assert.equal(calls[2].args.at(-1), 'file')
+  assert.equal(calls.length, 3)
+  bot._run = async (args, input) => { calls.push({ args, input }); throw new Error('timeout') }
+  await assert.rejects(bot.send(chat, { text: '转后台', replyTo: 'om_a' }), /timeout/)
+  assert.equal(calls.length, 4)
+  assert.equal(calls[3].args[1], '+messages-reply')
+  assert.equal(calls[3].args.at(-1), '--text=-')
+})

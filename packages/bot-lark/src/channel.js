@@ -147,7 +147,16 @@ export class LarkChannel extends EventEmitter {
   async send(conversation, payload = {}) {
     const chatId = conversation.conversationId
     const text = String(payload.text || '')
-    if (text.trim()) await this._sendText(chatId, text, payload.format)
+    if (text.trim()) {
+      const replyTo = /^om_[\w-]+$/.test(payload.replyTo) ? payload.replyTo : ''
+      try {
+        await this._sendText(chatId, text, payload.format, replyTo)
+      } catch (error) {
+        // Only retry a definite rejection of the target. Timeouts may have delivered.
+        if (!replyTo || !/\b(?:230011|230012|230019)\b|message (?:not found|is recalled|does not exist)|unknown command .?\+messages-reply/i.test(error.message)) throw error
+        await this._sendText(chatId, text, payload.format)
+      }
+    }
     for (const file of payload.files || []) {
       await this._run(['im', '+messages-send', '--chat-id', chatId, '--as', 'bot', '--file', String(file)])
     }
@@ -160,8 +169,10 @@ export class LarkChannel extends EventEmitter {
     }
   }
 
-  async _sendText(chatId, text, format) {
-    const args = ['im', '+messages-send', '--chat-id', chatId, '--as', 'bot']
+  async _sendText(chatId, text, format, replyTo = '') {
+    const args = replyTo
+      ? ['im', '+messages-reply', '--message-id', replyTo, '--as', 'bot']
+      : ['im', '+messages-send', '--chat-id', chatId, '--as', 'bot']
     if (format === 'markdown') {
       // Exact post JSON avoids the CLI's automatic image downloads and heading rewrites.
       const content = JSON.stringify({ zh_cn: { content: [[{ tag: 'md', text }]] } })
@@ -307,7 +318,19 @@ export class LarkChannel extends EventEmitter {
     const messageType = String(message?.message_type || event?.message_type || 'text')
     if (!['text', 'post'].includes(messageType)) return
     const content = message?.content?.text ?? message?.content ?? event?.content
-    const text = parseContent(content)
+    let text = parseContent(content)
+    // Lark leaves a placeholder in front of commands in mention-only groups.
+    if (isGroup && /\/quote(?:\s|$)/i.test(text)) {
+      const mentions = message?.mentions || event?.mentions || []
+      const bot = mentions.find(item =>
+        (this.botOpenId && (item?.id?.open_id || item?.id) === this.botOpenId)
+        || (this.botName && item?.name === this.botName))
+      for (const tag of [bot?.key, this.botName && '@' + this.botName]) {
+        if (!tag || !text.trimStart().startsWith(tag)) continue
+        const command = text.trimStart().slice(tag.length).trimStart()
+        if (/^\/quote(?:\s|$)/i.test(command)) text = command
+      }
+    }
     this.emit('message', {
       channelId: this.id,
       conversationId: chatId,

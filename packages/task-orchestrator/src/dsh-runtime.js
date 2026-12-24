@@ -251,9 +251,13 @@ export class DshAgentRuntime {
     }
   }
 
-  async start({ workspace, sessionId = '', text, fresh = false, conversation, template }) {
+  async start({ workspace, sessionId = '', text, fresh = false, conversation, template, task }) {
     const selection = this.models?.current(conversation?.channelId)
     const id = await this.ensureSession({ workspace, sessionId, fresh, conversation, selection, template })
+    if (this.experts && task) {
+      this.experts.bind(task, id)
+      this.experts.mount(this.handles.get(id).agent, task)
+    }
     return this._followup(id, text, selection)
   }
 

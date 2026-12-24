@@ -11,6 +11,8 @@ import { answerPayload, FINAL_ANSWER_CORRECTION, parseFinalAnswer } from './fina
 import { preparePrompt, promptMetadata } from './prompt.js'
 import { firstTurn, nextTurn, roundPolicy } from './continue.js'
 import { clearWorkerState } from './worker-state.js'
+import { ExpertRegistry } from './experts.js'
+import { requestedExperts } from './expert-tools.js'
 import { DurationStats } from './duration-stats.js'
 
 function defaultLogger(level, message, meta) {
@@ -42,6 +44,7 @@ export class TaskOrchestrator {
     this.store = store
     this.history = history
     this.events = events
+    if (events?.dir) this.registry = new ExpertRegistry(events.dir, channel, runtime.models)
     this.workspaces = workspaces
     this.config = {
       foregroundSeconds: 300,
@@ -73,6 +76,38 @@ export class TaskOrchestrator {
     this.history?.record(this.channel, conversation, 'bot', payload)
   }
 
+  async _sendTask(task, payload, { modelReply = false } = {}) {
+    if (task.botAccount && task.botAccount !== this.channel.profile) return
+    const lark = this.channel.id === 'lark'
+    const branch = task.runtimeType === TASK_TYPES.BRANCH || task._delayNotified
+    // A running branch keeps its original trigger, but picks up chat preferences at delivery.
+    let quote = task.messageId && payload.text?.trim() && (branch || (lark && modelReply))
+    if (quote && lark && this.history?.quoteReplies) {
+      try { quote = this.history.quoteReplies(this.channel, task.conversation.conversationId) }
+      catch (error) {
+        this.log('warn', 'quote preference unavailable', errorText(error))
+        quote = false
+      }
+    }
+    await this.send(task.conversation, quote ? { ...payload, replyTo: task.messageId } : payload)
+  }
+
+  async recoverBranches() {
+    // A channel reconnect can happen while this process still owns live tasks.
+    for (const task of this.store.listTasks({ runtimeType: TASK_TYPES.BRANCH, status: TASK_STATUS.BACKGROUND })) {
+      if (task.conversation?.channelId !== this.channel.id || this.tasks.has(task.id)) continue
+      if (task.botAccount && task.botAccount !== this.channel.profile) continue
+      // Persist before attempting notification. Never replay a task after restart.
+      for (const e of Object.values(task.experts || {})) {
+        if (e.status === 'running') e.status = TASK_STATUS.INTERRUPTED
+      }
+      this._save(task, { status: TASK_STATUS.INTERRUPTED, finishedAt: nowIso(this.clock), error: 'interrupted' })
+      if (!task.botAccount || !this.store.getConversation(task.conversationKey)) continue
+      await this._sendTask(task, { text: `后台任务因服务重启中断（Job ID: ${task.id}），如需继续请重新发起。` })
+        .catch(error => this.log('warn', 'interruption notice failed', errorText(error)))
+    }
+  }
+
   async handleIncoming(message) {
     if (this.stopped) return null
     const conversation = normalizeConversation(message)
@@ -101,7 +136,7 @@ export class TaskOrchestrator {
   async cancel(taskId) {
     const task = this.tasks.get(taskId) || this.store.getTask(taskId)
     if (!task) throw new Error(`task not found: ${taskId}`)
-    if ([TASK_STATUS.DONE, TASK_STATUS.FAILED, TASK_STATUS.CANCELED].includes(task.status)) {
+    if ([TASK_STATUS.DONE, TASK_STATUS.FAILED, TASK_STATUS.CANCELED, TASK_STATUS.INTERRUPTED].includes(task.status)) {
       return task
     }
     const next = this._update(task, {
@@ -110,12 +145,13 @@ export class TaskOrchestrator {
       error: 'canceled',
     })
     this._clearTaskTimers(taskId)
+    this.runtime.experts?.cancel(task)
     try {
       await this.runtime.cancel(task.sessionId)
     } catch (error) {
       this.log('warn', 'cancel runtime failed', errorText(error))
     }
-    await this.send(task.conversation, {
+    await this._sendTask(task, {
       text: `后台任务已终止（Job ID: ${taskId}）。`,
     }).catch(error => this.log('warn', 'cancel notice failed', errorText(error)))
     return next
@@ -190,6 +226,7 @@ export class TaskOrchestrator {
     for (const stored of active) {
       const task = this.tasks.get(stored.id) || stored
       this._clearTaskTimers(task.id)
+      this.runtime.experts?.cancel(task)
       this._save(task, {
         status: TASK_STATUS.CANCELED,
         finishedAt: nowIso(this.clock),
@@ -229,6 +266,7 @@ export class TaskOrchestrator {
 
   async shutdown() {
     this.stopped = true
+    for (const task of this.tasks.values()) this.runtime.experts?.cancel(task)
     for (const timer of this.timers) {
       clearTimeout(timer)
       clearInterval(timer)
@@ -284,6 +322,17 @@ export class TaskOrchestrator {
     await this._acknowledge(conversation, messageId)
     if (task.status === TASK_STATUS.CANCELED) return task
     const policy = roundPolicy(this.channel, conversation, this.config)
+    if (this.registry) {
+      const roles = this.registry.list(conversation)
+      task._requests = requestedExperts(text, roles, this.registry.isOwner(conversation))
+      if (task._requests.some(r => !r.task || !roles.some(role => role.id === r.id))) {
+        return this._finish(task, { ok: false, error: '专家不可用或缺少任务内容。' })
+      }
+      if (task._requests.length && policy.groupHint) {
+        policy.groupHint = false
+        await this.send(conversation, { text: '收到，正在交给对应专家处理。' }).catch(() => {})
+      }
+    }
     const input = firstTurn(text, policy)
     let template
     try {
@@ -299,7 +348,7 @@ export class TaskOrchestrator {
       || (binding.principal && binding.principal.isOwner !== conversation.principal.isOwner)
     ))
     const session = await this.runtime.start({
-      conversation, workspace, template, text: input,
+      conversation, workspace, template, task, text: input,
       sessionId: fresh ? '' : binding.sessionId || '',
       fresh,
     })
@@ -398,7 +447,7 @@ export class TaskOrchestrator {
   async _notifyDelay(task, message = '长时间任务，响应将延迟...') {
     if (task._delayNotified) return
     task._delayNotified = true
-    await this.send(task.conversation, { text: message })
+    await this._sendTask(task, { text: message })
       .catch(error => this.log('warn', 'delay notice failed', errorText(error)))
   }
 
@@ -409,7 +458,7 @@ export class TaskOrchestrator {
     const line = title.split(/[\r\n\u2028\u2029]/u, 1)[0].replace(/\s+/g, ' ').trim()
     const chars = Array.from(line)
     const label = chars.length > 40 ? chars.slice(0, 40).join('') + '…' : line
-    await this.send(task.conversation, {
+    await this._sendTask(task, {
       text: `「${label}」${this.config.branchNotice}，branch jobID = ${task.id}`,
     }).catch(error => this.log('warn', 'background notice failed', errorText(error)))
   }
@@ -529,13 +578,22 @@ export class TaskOrchestrator {
     while (!this.stopped && task.status !== TASK_STATUS.CANCELED) {
       if (!current?.ok) {
         // Replaying the original input after a continuation could repeat side effects.
-        if (round !== 1 || restarted || task.runtimeType === TASK_TYPES.BRANCH || !(Number(this.config.sessionRetries) > 0)) {
+        if (round !== 1 || restarted || task.experts || task.runtimeType === TASK_TYPES.BRANCH || !(Number(this.config.sessionRetries) > 0)) {
           return this._finish(task, { ok: false, error: current?.error || 'task failed' })
         }
         restarted = true
         session = await this._restartSession(task, originalText, template)
         current = await session.result
         continue
+      }
+      if (task._expert?.rejected) return this._finish(task, { ok: false, error: task._expert.rejected })
+      if (task._requests?.some(({ id }) => !task.experts?.[id])) {
+        return this._finish(task, { ok: false, error: '未收到指定专家的回执，请核实任务状态。' })
+      }
+      if (task.experts && Object.values(task.experts).some(e => e.status !== 'completed')) {
+        const reports = Object.entries(task.experts).map(([name, e]) =>
+          name + (e.status === 'completed' ? ' 回执' : ' 未完成') + ' ' + (e.summary || '缺少回执').slice(0, 1500))
+        return this._finish(task, { ok: false, error: reports.join('\n') })
       }
       const parsed = parseFinalAnswer(current.text)
       let followup
@@ -550,7 +608,7 @@ export class TaskOrchestrator {
         followup = nextTurn(answer, round, policy)
         if (!followup) return this._finish(task, { ok: true, answer })
         if (answer.action) {
-          await this.send(task.conversation, answerPayload(answer))
+          await this._sendTask(task, answerPayload(answer), { modelReply: true })
             .catch(error => this.log('warn', 'progress delivery failed', errorText(error)))
         }
         if (this.stopped || task.status === TASK_STATUS.CANCELED) return task
@@ -572,7 +630,7 @@ export class TaskOrchestrator {
       conversation: task.conversation,
       workspace: task.workspace,
       sessionId: '',
-      template, text,
+      template, text, task,
       fresh: true,
     })
     task.sessionId = next.sessionId || ''
@@ -597,7 +655,7 @@ export class TaskOrchestrator {
         finishedAt: nowIso(this.clock),
         error: result?.error || 'task failed',
       })
-      await this.send(task.conversation, {
+      await this._sendTask(task, {
         text: `任务失败（Job ID: ${task.id}）：${done.error}`,
       }).catch(error => this.log('warn', 'failure notice failed', errorText(error)))
       return done
@@ -610,14 +668,14 @@ export class TaskOrchestrator {
     this.durationStats.record(done)
     if (result.answer) {
       if (!result.answer.action) return done
-      await this.send(task.conversation, answerPayload(result.answer)).catch(error => {
+      await this._sendTask(task, answerPayload(result.answer), { modelReply: true }).catch(error => {
         this.log('warn', 'final delivery failed', errorText(error))
       })
       return done
     }
     const text = String(result.text || '').trim()
     if (text) {
-      await this.send(task.conversation, { text }).catch(error => {
+      await this._sendTask(task, { text }).catch(error => {
         this.log('warn', 'final delivery failed', errorText(error))
       })
     }
@@ -633,7 +691,7 @@ export class TaskOrchestrator {
         this._clearTaskTimers(task.id)
         return
       }
-      this.send(current.conversation, {
+      this._sendTask(current, {
         text: `后台任务「${current.alias || current.id}」仍在运行（Job ID: ${current.id}）。`,
       }).catch(error => this.log('warn', 'progress failed', errorText(error)))
     }, interval)
@@ -665,6 +723,7 @@ export class TaskOrchestrator {
       workspace,
       alias: String(alias || ''),
       messageId: String(messageId || ''), historySeq,
+      botAccount: this.channel.id === 'lark' ? this.channel.profile : undefined,
       command: String(command || '').slice(0, 500),
       sessionId: '',
       status: TASK_STATUS.QUEUED,
@@ -689,11 +748,29 @@ export class TaskOrchestrator {
 
   async _command(conversation, text) {
     const key = conversationKey(conversation)
+    if (this.channel.id === 'lark' && /^\/quote(?:\s|$)/i.test(text)) {
+      const option = text.slice(6).trim().toLowerCase()
+      let response = '用法：/quote 查看当前聊天设置，/quote off 关闭引用，/quote on 开启引用。'
+      if (['', 'status', 'on', 'off'].includes(option)) {
+        try {
+          const chat = conversation.conversationId
+          if (option === 'on' || option === 'off') this.history.setQuoteReplies(this.channel, chat, option === 'on')
+          response = '当前聊天的引用回复已' + (this.history.quoteReplies(this.channel, chat) ? '开启' : '关闭') + '。'
+        } catch {
+          response = '无法读取或保存当前聊天的引用设置，请稍后重试。'
+        }
+      }
+      await this.send(conversation, { text: response })
+      return true
+    }
     const [cmd, id] = text.trim().split(/\s+/, 2)
     if (cmd === '/status') {
       const tasks = this.store.listTasks({ conversationKey: key })
       const body = tasks.length
-        ? tasks.map(t => `${t.id}  ${t.runtimeType}  ${t.status}`).join('\n')
+        ? tasks.map(t => {
+          const experts = Object.entries(t.experts || {}).map(([id, e]) => id + ' ' + e.status)
+          return [t.id, t.runtimeType, t.status, ...experts].join('  ')
+        }).join('\n')
         : '当前没有后台任务。'
       await this.send(conversation, { text: body })
       return true

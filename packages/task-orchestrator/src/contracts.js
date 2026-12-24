@@ -10,6 +10,7 @@ export const TASK_STATUS = Object.freeze({
   DONE: 'done',
   FAILED: 'failed',
   CANCELED: 'canceled',
+  INTERRUPTED: 'interrupted',
 })
 
 export function conversationKey(input) {

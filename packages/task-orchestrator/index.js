@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { FileStore } from './src/store.js'
 import { WorkspaceManager } from './src/workspace.js'
+import { ExpertRuntime } from './src/expert-runtime.js'
 import { DshAgentRuntime } from './src/dsh-runtime.js'
 import { TaskHub } from './src/hub.js'
 import { ChatHistory } from './src/history.js'
@@ -32,6 +33,7 @@ export function apply(ctx, config = {}) {
     logger: console,
   })
   runtime.hub = hub
+  runtime.experts = new ExpertRuntime(ctx, hub)
   const scheduler = new ScheduleManager(hub, {
     concurrency: config.tasks?.schedulerConcurrency,
     intervalMs: Number(config.tasks?.schedulerIntervalMs || 60000), logger: console,

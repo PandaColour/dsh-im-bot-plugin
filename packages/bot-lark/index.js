@@ -67,6 +67,7 @@ export function apply(ctx, config = {}) {
   })
 
   const reconcileGroups = async () => {
+    await orchestrator.recoverBranches()
     let active
     try {
       active = await channel.listChatIds()

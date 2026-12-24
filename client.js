@@ -81,6 +81,13 @@ window.__ModuleLoader__.load({
     .im-body .reader{display:flex;flex-direction:column;min-width:0;min-height:0}
     .im-body .reader header{padding:14px 20px;border-bottom:1px solid var(--ib-line);display:flex;align-items:center;gap:12px}
     .im-body .reader header small{white-space:nowrap;flex-shrink:0}
+    .im-body .reader .thread-info{min-width:0;line-height:1.45}
+    .im-body .reader .quote-switch{margin-left:auto;white-space:nowrap;flex-shrink:0;gap:9px}
+    .im-body .quote-switch span{width:32px;height:19px;border-radius:12px;padding:3px;background:color-mix(in srgb,currentColor 28%,transparent)}
+    .im-body .quote-switch span::before{display:block;content:"";width:13px;height:13px;border-radius:50%;background:white}
+    .im-body .quote-switch[aria-checked=true] span{background:var(--ib-blue)}
+    .im-body .quote-switch[aria-checked=true] span::before{transform:translateX(13px)}
+    .im-body .reader .error{padding:8px 16px;font-size:13px}
     .im-body .timeline{padding:0 20px 16px;overflow-anchor:none}
     .im-body .message{display:flex;flex-direction:column;align-items:flex-start;margin-top:18px;gap:5px}
     .im-body .message.bot{align-items:flex-end}
@@ -246,6 +253,7 @@ window.__ModuleLoader__.load({
     // Each thread/filter mounts a fresh page. Late replies stay in the old component.
     function useHistory(channel,params) {
       const [rows,setRows] = useState([])
+      const [quoteReplies,setQuoteReplies] = useState()
       const [next,setNext] = useState(null)
       const [loading,setLoading] = useState(true)
       const [error,fail] = useState('')
@@ -258,6 +266,7 @@ window.__ModuleLoader__.load({
           const query = new URLSearchParams({channel,...params})
           if(before) query.set('before',before)
           const data = await api('history?'+query)
+          if (!before) setQuoteReplies(data.quoteReplies)
           if (params.thread && before && scroll.current) {
             anchor.current = scroll.current.scrollHeight - scroll.current.scrollTop
           }
@@ -277,15 +286,33 @@ window.__ModuleLoader__.load({
         next ? button(loading?'读取中…':params.thread?'查看更早消息':'更多会话',()=>load(next),
           {className:'plain more',disabled:loading}) :
           loading ? h('div',{className:'empty muted'},'读取中…') : null
-      return {rows,scroll,control}
+      return {rows,scroll,control,quoteReplies,setQuoteReplies}
     }
 
     function Transcript({channel,entry,back}) {
-      const {rows,scroll,control} = useHistory(channel,{thread:entry.thread})
+      const {rows,scroll,control,quoteReplies,setQuoteReplies} = useHistory(channel,{thread:entry.thread})
+      const [saving,setSaving] = useState(false)
+      const [error,fail] = useState('')
+      async function toggleQuotes() {
+        setSaving(true)
+        fail('')
+        try {
+          const data = await api('lark/quote-replies',{thread:entry.thread,enabled:!quoteReplies})
+          setQuoteReplies(data.quoteReplies)
+        } catch(e) { fail(e.message) }
+        finally { setSaving(false) }
+      }
       return h('section',{className:'reader'},
         h('header',null,button('‹ 会话',back,{className:'plain mobile-back'}),
-          h('strong',{className:'ellipsis',title:entry.peer},entry.title||entry.peer),
-          h('small',null,categories[entry.kind]+' · '+entry.total+' 条')),
+          h('div',{className:'thread-info'},
+            h('strong',{className:'ellipsis',title:entry.peer},entry.title||entry.peer),
+            h('small',{className:'ellipsis'},categories[entry.kind]+' · '+entry.total+' 条')),
+          channel==='lark' && typeof quoteReplies==='boolean' &&
+            button(h(React.Fragment,null,'引用回复',h('span',{'aria-hidden':true})),toggleQuotes,{
+              className:'plain quote-switch',role:'switch','aria-checked':quoteReplies,disabled:saving,
+              title:'在此聊天中引用触发消息发送回复和后台任务通知',
+            })),
+        error && h('div',{role:'alert',className:'error'},error),
         h('div',{className:'timeline',ref:scroll},control,
           !control&&!rows.length&&h('div',{className:'empty muted'},'该会话暂无消息'),
           rows.map(m=>h('div',{className:'message '+m.role,key:m.seq},

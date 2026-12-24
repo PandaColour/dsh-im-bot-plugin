@@ -38,7 +38,7 @@ export function registerTaskTools(ctx, hub) {
       if (!conversation) return { tasks: [] }
       const tasks = hub.branchTasks(conversation.key)
         .map(task => ({
-          id: task.id, status: task.status, alias: task.alias,
+          id: task.id, status: task.status, alias: task.alias, experts: Object.entries(task.experts || {}).map(([id, e]) => ({ id, status: e.status })),
           forkedSessionId: task.forkedSessionId || '', trigger: task.forkTrigger || '',
         }))
       return { tasks }

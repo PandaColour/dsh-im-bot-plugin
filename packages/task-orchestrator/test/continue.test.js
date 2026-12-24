@@ -58,6 +58,7 @@ test('only model replies request Markdown in intermediate and final turns', asyn
   assert.deepEqual(sent.map(p => [p.text, p.format]), [
     ['**进度**', 'markdown'], ['## 结果', 'markdown'], ['## notification', undefined],
   ])
+  assert.deepEqual(sent.map(p => p.replyTo), ['one', 'one', undefined])
 })
 
 test('ordinary group small talk ends immediately', async t => {
@@ -79,6 +80,7 @@ for (const style of ['private', 'privateGroup', 'setGroup']) {
     await bot.handleIncoming({ ...incoming, messageId: 'two' })
     assert.equal(turns.length, 3)
     assert.deepEqual(sent.map(s => s.text), ['正在处理', '完成'])
+    assert.deepEqual(sent.map(s => s.replyTo), ['one', 'two'])
   })
 }
 
@@ -122,6 +124,7 @@ test('branch continues on A, B handles new work, cancellation stops further turn
   assert.equal(bot.store.getConversation('lark:g').sessionId, 'B')
   assert.equal(job.status, 'canceled')
   assert.ok(!sent.some(p => p.text === '不应发送'))
+  assert.deepEqual(sent.map(p => p.replyTo), ['one', 'one', 'two', 'one'])
 })
 
 test('the configured business round cap stays between one and ten', async t => {
@@ -134,4 +137,28 @@ test('the configured business round cap stays between one and ten', async t => {
   await many.bot.handleIncoming(group)
   assert.equal(many.turns.length, 10)
   assert.match(many.turns[9].text, /最后一轮/)
+})
+
+test('a failed expert receipt prevents false success and original-turn retry', async t => {
+  for (const response of [answer('已全部完成'), { ok: false, error: 'interrupted' }]) {
+    const { bot, starts, sent } = setup(t, [response, answer('重试')])
+    const start = bot.runtime.start
+    bot.runtime.start = input => {
+      input.task.experts = { audit: { status: 'failed', summary: '证据不足' } }
+      return start(input)
+    }
+    await bot.handleIncoming(group)
+    assert.equal(starts.length, 1)
+    assert.doesNotMatch(sent.at(-1).text, /全部完成|重试/)
+    assert.match(sent.at(-1).text, /证据不足|interrupted/)
+  }
+})
+
+test('explicit expert requests never accept a main-agent success without an expert receipt', async t => {
+  const { bot, sent } = setup(t, [answer('已成功')])
+  bot.registry = { list: () => [{ id: 'audit', keywords: [] }], isOwner: () => false }
+  const task = await bot.handleIncoming({ ...group, text: '/expert audit 分析数据' })
+  assert.equal(task.status, 'failed')
+  assert.match(sent.at(-1).text, /回执/)
+  assert.doesNotMatch(sent.at(-1).text, /已成功/)
 })

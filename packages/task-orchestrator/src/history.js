@@ -50,6 +50,9 @@ export class ChatHistory {
           );
           CREATE INDEX IF NOT EXISTS by_thread ON messages(bot, thread, seq);
           CREATE INDEX IF NOT EXISTS by_message ON messages(bot, messageId) WHERE messageId <> '';
+          CREATE TABLE IF NOT EXISTS unquoted_chats (
+            bot TEXT NOT NULL, chat TEXT NOT NULL, PRIMARY KEY (bot, chat)
+          );
         `)
         this.connection = db
       } catch (error) {
@@ -63,6 +66,23 @@ export class ChatHistory {
   close() {
     this.connection?.close()
     this.connection = null
+  }
+
+  // Use the platform chat, not the current DSH session or the sender of a group message.
+  quoteReplies(channel, chat) {
+    return !this.db.prepare('SELECT 1 FROM unquoted_chats WHERE bot=? AND chat=?').get(botKey(channel), chat)
+  }
+
+  setQuoteReplies(channel, chat, enabled) {
+    if (channel.id !== 'lark' || !chat || typeof enabled !== 'boolean') throw new Error('引用设置无效')
+    this.db.prepare(enabled
+      ? 'DELETE FROM unquoted_chats WHERE bot=? AND chat=?'
+      : 'INSERT OR IGNORE INTO unquoted_chats (bot,chat) VALUES (?,?)').run(botKey(channel), chat)
+  }
+
+  _threadChat(channel, thread) {
+    return this.db.prepare('SELECT chat FROM messages WHERE bot=? AND thread=? LIMIT 1')
+      .get(botKey(channel), thread)?.chat
   }
 
   // A storage failure must never block a reply or cause a delivered message to be retried.
@@ -107,6 +127,7 @@ export class ChatHistory {
       const chat = String(event.conversationId || '')
       if (state === 'removed') {
         this.db.prepare("DELETE FROM messages WHERE bot=? AND chat=? AND kind='group'").run(bot,chat)
+        this.db.prepare('DELETE FROM unquoted_chats WHERE bot=? AND chat=?').run(bot,chat)
       } else if (event.messageId && (state === 'recalled' || event.text)) {
         this.db.prepare(`UPDATE messages SET text=?, state=?
           WHERE bot=? AND messageId<>'' AND messageId=? AND role='user' AND state<>'recalled'
@@ -131,11 +152,49 @@ export class ChatHistory {
         .all(bot,kind,kind,before,pageSize + 1)
     const page = rows.slice(0,pageSize)
     const next = rows.length > pageSize ? page.at(-1).seq : null
-    return thread ? { messages: page.reverse(), next } : { threads: page, next }
+    if (!thread) return { threads: page, next }
+    const result = { messages: page.reverse(), next }
+    if (channel.id === 'lark' && page.length) {
+      result.quoteReplies = this.quoteReplies(channel, this._threadChat(channel, thread))
+    }
+    return result
   }
 
   register(server, hub) {
-    return server.register({
+    const disposeQuotes = server.register({
+      kind: 'exact', path: '/api/im-bot/lark/quote-replies', auth: 'required',
+      handler: async (req, res) => {
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.setHeader('cache-control', 'private, no-store')
+        const fail = (status, error) => {
+          res.statusCode = status
+          res.end(JSON.stringify({ ok: false, error }))
+        }
+        if (req.method !== 'POST') return fail(405, '仅支持 POST')
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return fail(415, '需要 JSON')
+        let body
+        try {
+          let raw = ''
+          for await (const chunk of req) {
+            raw += chunk
+            if (raw.length > 1024) return fail(413, '请求过大')
+          }
+          body = JSON.parse(raw)
+        } catch { return fail(400, '请求格式无效') }
+        const { thread, enabled } = body || {}
+        if (typeof thread !== 'string' || !/^[0-9a-f]{64}$/.test(thread) || typeof enabled !== 'boolean') {
+          return fail(400, '引用设置无效')
+        }
+        try {
+          const channel = hub.channels.get('lark')?.channel
+          const chat = channel && this._threadChat(channel, thread)
+          if (!chat) return fail(404, '会话不存在或机器人已更换，请刷新')
+          this.setQuoteReplies(channel, chat, enabled)
+          res.end(JSON.stringify({ ok: true, quoteReplies: enabled }))
+        } catch { fail(500, '无法保存引用设置') }
+      },
+    })
+    const disposeHistory = server.register({
       kind: 'exact', path: '/api/im-bot/history', auth: 'required',
       handler: (req,res) => {
         res.setHeader('content-type','application/json; charset=utf-8')
@@ -160,5 +219,6 @@ export class ChatHistory {
         } catch { fail(500,'无法读取聊天记录') }
       },
     })
+    return () => { disposeHistory(); disposeQuotes() }
   }
 }

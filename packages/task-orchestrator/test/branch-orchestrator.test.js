@@ -47,12 +47,13 @@ test('agent fork switches the next-turn binding while A keeps running', async ()
   assert.equal(result.forkedSessionId, 'session-B')
   assert.equal(store.getConversation('test:chat').sessionId, 'session-B')
   assert.equal(store.listTasks({ conversationKey: 'test:chat' })[0].runtimeType, 'branch')
-  assert.deepEqual(channel.sent, [{ text: `「long」任务转后台执行，branch jobID = ${result.jobId}` }])
+  assert.deepEqual(channel.sent, [{ replyTo: 'm1', text: `「long」任务转后台执行，branch jobID = ${result.jobId}` }])
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
   const task = await pending
   await waitFor(() => task.status === 'done')
   assert.equal(task.status, 'done')
   assert.equal(channel.sent.at(-1).text, 'done')
+  assert.equal(channel.sent.at(-1).replyTo, 'm1')
 })
 
 test('branch fork limit returns activated=false without failing A', async () => {
@@ -89,6 +90,7 @@ test('branch fork limit returns activated=false without failing A', async () => 
   assert.equal(result.reason, 'branch_limit')
   assert.equal(channel.sent.length, 1)
   assert.match(channel.sent[0].text, /长时间任务/)
+  assert.equal(channel.sent[0].replyTo, 'm2')
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'ok' }) })
   await pending
 })
@@ -126,7 +128,7 @@ test('concurrent agent fork and timeout use one lock and create only one child',
   assert.equal(forks, 1)
   assert.equal(results.filter(item => item.activated && !item.already).length, 1)
   assert.ok(results.some(item => item.already === true))
-  assert.deepEqual(channel.sent, [{ text: `「slow」任务转后台执行，branch jobID = ${results[0].jobId}` }])
+  assert.deepEqual(channel.sent, [{ replyTo: 'm-race', text: `「slow」任务转后台执行，branch jobID = ${results[0].jobId}` }])
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
   await pending
 })
@@ -164,6 +166,7 @@ test('first turn without a completed turn clears the binding and creates B next 
   assert.equal(store.getConversation('test:chat').sessionId, '')
   assert.equal(forks, 0)
   assert.equal(channel.sent.length, 1)
+  assert.equal(channel.sent[0].replyTo, 'm-first')
   assert.equal(channel.sent[0].text, `「first long task」任务转后台执行，branch jobID = ${task.id}`)
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
   await pending
@@ -237,4 +240,24 @@ test('removal cancels the live first-turn branch without retrying into a deleted
   assert.equal(task.status, 'canceled')
   assert.equal(jobs.length, 1)
   assert.equal(store.getConversation('test:team'), null)
+})
+
+test('restart retires orphan branches once for the matching bot, never live or foreign tasks', async () => {
+  const store = new MemoryStore(), sent = []
+  const channel = { id: 'lark', profile: 'cli_a', send: async (_, p) => sent.push(p) }
+  const bot = new TaskOrchestrator({ channel, store, runtime: {}, workspaces: {} })
+  const conversation = { channelId: 'lark', conversationId: 'c', kind: 'group' }
+  store.setConversation('lark:c', conversation)
+  for (const id of ['dead', 'live', 'other']) {
+    const job = { id, conversation, conversationKey: 'lark:c', runtimeType: 'branch', status: 'background',
+      botAccount: id === 'other' ? 'cli_b' : 'cli_a', messageId: 'om_' + id }
+    store.setTask(id, job)
+    if (id === 'live') bot.tasks.set(id, job)
+  }
+  await bot.recoverBranches()
+  await bot.recoverBranches()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].replyTo, 'om_dead')
+  assert.equal(store.getTask('dead').status, 'interrupted')
+  assert.equal(store.getTask('live').status, 'background')
 })
