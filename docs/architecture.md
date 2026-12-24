@@ -118,18 +118,28 @@ worker acknowledges startup on file descriptor 3. Lark sends text with
 
 ## Native or CLI branch fork
 
-At startup the orchestrator detects the runtime:
+At startup the orchestrator checks which services the profile provides.
 
-- Host-like: `ctx.agents` + `ctx.sessions` expose native fork. Prompt/tools are
-  mounted per conversation and no extra bundle is required.
-- CLI-like: it checks `fork.profile` for `dsh-cmd-starter >= 0.4.0` and the
-  `--fork` flag. Missing capability fails startup when `fork.required` is true;
-  with `required: false`, branch tools are disabled and chat continues.
-- Bot profiles are classified by capability, not by profile name. The bot
-  profile and fork profile must share `DSH_HOME`.
+- Profiles with `agents.createFromData` and `sessionQuery.observeSession` support native branching.
+- For CLI branching, the orchestrator checks `fork.profile` for `dsh-cmd-starter >= 0.4.0` and the
+  `--fork` flag. Both profiles must share `DSH_HOME`.
+- Missing branch support prevents startup when `fork.required` is true. With
+  `required: false`, branch tools are disabled and chat continues.
 
-A fork copies the last completed turn prefix. A continues the current task;
-B becomes the next-turn active session. Up to five active branches are allowed
+A native fork reads only the observation's stored event range and copies its
+last completed turn prefix through `data.fork`. Live events appended after the
+observation and cold-read recovery closers are excluded. The child retains the
+source identity and preset, binds the requested workspace, and mounts its IM
+prompt and tools through Agent setup. DSH `0.3.0-rc.5` and `0.4.0-alpha.1` share this
+path. Both receive `mode: 'create'` because DSH 0.3 requires it.
+
+The adapter releases the observation in all outcomes. After `createFromData`
+accepts child data, the Agent registry owns its writer and failure cleanup.
+Failed creation removes child identity/template bindings without retrying
+another API or CLI. Already stored history may remain.
+
+The original session continues the current task. The child becomes the active
+session for the next turn. Up to five active branches are allowed
 per conversation. A read-only headless session classifies successful branch
 jobs at 10 completions and each subsequent multiple of 50. It receives the
 prior conclusion, newly completed jobs and their pre-trigger chat context.

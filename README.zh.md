@@ -362,11 +362,15 @@ B 承接下一轮用户消息
 ## Branch fork 能力
 
 ```text
-Host-like profile → 原生 ctx.sessions / ctx.agents fork
+Host-like profile → sessionQuery.observeSession → data.fork → agents.createFromData
 CLI-like profile  → dsh-cmd-starter >= 0.4.0 + --fork
 ```
 
-`fork.required=true` 时，启动阶段检测失败会拒绝启动；设为 `false` 则禁用 branch，聊天和 schedule 继续。bot profile 与 fork profile 必须共享同一个 `DSH_HOME`。
+启动时如果检测不到分支能力，`fork.required=true` 会让启动失败，设为 `false` 则允许聊天和定时任务继续运行。`fork.strategy: off` 会显式禁用分支。使用 CLI 时，bot profile 与 fork profile 必须共享同一个 `DSH_HOME`。DSH 0.4 需要使用包含双版本适配的 `dsh-cmd-starter`，已发布的插件 `0.4.2` 仅支持 DSH 0.3。
+
+原生分支使用 DSH `0.3.0-rc.5` 与 `0.4.0-alpha.1` 共有的 SessionData API，复制已存储的历史，直到最近一轮结束。子会话保留原对话身份和 Agent preset，绑定实际工作目录，使用该渠道当前选择的模型。提示词与工具继续按 Agent 挂载。
+
+原生分支创建失败时，插件会移除子会话的身份和模板绑定，不会转用 CLI 重试。已写入的历史可能保留。测试不同 DSH 版本时请分别使用独立的数据目录，旧版可能无法打开新版升级过的数据。
 
 ## 常用命令
 

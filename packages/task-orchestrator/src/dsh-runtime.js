@@ -1,8 +1,5 @@
 import { ownerEventGuide } from './events.js'
 import { randomUUID } from 'node:crypto'
-import fs from 'node:fs'
-import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { FINAL_ANSWER_SECTION } from './final-answer.js'
 import { SCHEDULE_CLI_SECTION } from './scheduled.js'
 import { registerTaskTools } from './tools.js'
@@ -52,25 +49,6 @@ function lastCompletedBoundary(events) {
     if (events[index]?.type === 'turn/end') return events[index].seq
   }
   return undefined
-}
-
-async function loadBuildForkSeed() {
-  try {
-    const module = await import('@deepseek-ai/dsh-session/fork')
-    if (typeof module.buildForkSeed === 'function') return module.buildForkSeed
-  } catch {}
-  try {
-    const entry = fs.realpathSync(process.argv[1])
-    const marker = '/node_modules/@deepseek-ai/'
-    const cut = entry.lastIndexOf(marker)
-    if (cut >= 0) {
-      const root = entry.slice(0, cut)
-      const file = path.join(root, 'node_modules', '@deepseek-ai', 'dsh-session', 'lib', 'types', 'fork.js')
-      const module = await import(pathToFileURL(file).href)
-      if (typeof module.buildForkSeed === 'function') return module.buildForkSeed
-    }
-  } catch {}
-  throw new Error('buildForkSeed is unavailable')
 }
 
 /**
@@ -206,38 +184,57 @@ export class DshAgentRuntime {
     return source.snapshotEvents().some(event => event?.type === 'turn/end')
   }
 
+  /**
+   * Copy the observed persisted complete-turn prefix into a new IM Agent.
+   * Agent creation owns the child data, including cleanup on setup failure;
+   * this runtime owns its observation and per-child identity/template bindings.
+   */
   async forkSession({ sourceSessionId, workspace }) {
     const source = this.getSession(sourceSessionId)
     if (!source) throw new Error('source session is not live')
-    const events = source.snapshotEvents()
-    const boundary = lastCompletedBoundary(events)
-    if (boundary === undefined) throw new Error('source session has no completed turn to fork')
-    const buildForkSeed = await loadBuildForkSeed()
-    const seed = buildForkSeed(events, boundary)
+    const agents = this.ctx.agents
+    const createFromData = agents.createFromData.bind(agents)
+    const sessionQuery = this.ctx.get('sessionQuery')
+    if (!sessionQuery) throw new Error('native fork requires sessionQuery')
+    const observation = await sessionQuery.observeSession(sourceSessionId, { projectionMode: 'none' })
     const childId = randomUUID()
-    const conversation = this.bindings.get(sourceSessionId)
-    if (conversation) this.bindings.set(childId, conversation)
-    const template = this.templates.get(sourceSessionId)?.template
-    if (template) this.templates.set(childId, { template, text: template.render(childId) })
-    const selection = this.models?.current(conversation?.channelId)
-    const agentPreset = recordedPreset(this.ctx, source) ?? await resolveDefaultPreset(this.ctx)
-    const handle = await this.ctx.agents.create({
-      sessionId: childId,
-      seed,
-      inheritedEventCount: boundary + 1,
-      meta: {
-        cwd: workspace || source.header?.cwd,
-        isSeeded: true,
-        ...(agentPreset === undefined ? {} : { agentPreset }),
-      },
-      agentOptions: selection ?? defaultAgentOptions(this.ctx),
-      setup: async agentCtx => {
-        this.setupIm(agentCtx, childId)
-        await mountAgentPreset(this.ctx, agentCtx, agentPreset)
-      },
-    })
-    this.handles.set(childId, handle)
-    return childId
+    try {
+      // Live data can advance after observation; cold reads may append recovery
+      // closers that are not stored. Neither belongs in this observed prefix.
+      const end = Math.min(observation.cursor + 1, observation.persistedEventCount ?? observation.cursor + 1)
+      const events = await observation.data.readEvents(0, end)
+      const boundary = lastCompletedBoundary(events)
+      if (boundary === undefined) throw new Error('source session has no completed turn to fork')
+      const cwd = workspace || observation.header.cwd
+      const conversation = this.bindings.get(sourceSessionId)
+      if (conversation) this.bindings.set(childId, { ...conversation, workspace: cwd })
+      const template = this.templates.get(sourceSessionId)?.template
+      if (template) this.templates.set(childId, { template, text: template.render(childId) })
+      const selection = this.models?.current(conversation?.channelId)
+      const agentPreset = recordedPreset(this.ctx, source) ?? await resolveDefaultPreset(this.ctx)
+      const options = {
+        // Required by DSH 0.3; DSH 0.4 also accepts the create mode.
+        mode: 'create',
+        agentOptions: selection ?? defaultAgentOptions(this.ctx),
+        setup: async agentCtx => {
+          this.setupIm(agentCtx, childId)
+          await mountAgentPreset(this.ctx, agentCtx, agentPreset)
+        },
+      }
+      const data = await observation.data.fork(childId, {
+        at: boundary,
+        meta: { cwd, ...(agentPreset === undefined ? {} : { agentPreset }) },
+      })
+      const handle = await createFromData(data, options)
+      this.handles.set(childId, handle)
+      return childId
+    } catch (error) {
+      this.bindings.delete(childId)
+      this.templates.delete(childId)
+      throw error
+    } finally {
+      observation[Symbol.dispose]()
+    }
   }
 
   watchSession(sessionId, callback) {

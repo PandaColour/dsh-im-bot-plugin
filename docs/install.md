@@ -84,10 +84,11 @@ The orchestrator exposes `branch_fork`, `branch_status`, and `branch_cancel` to 
 
 ## 5. Branch fork capability
 
-- Host-like profiles (`ctx.agents` + `ctx.sessions`) use native fork; no extra plugin.
-- CLI-like profiles need `dsh-cmd-starter >= 0.4.0` and the `--fork` flag in `fork.profile`.
+- Profiles with `agents.createFromData` and `sessionQuery.observeSession` support native branching without an extra plugin.
+- CLI branching requires `dsh-cmd-starter >= 0.4.0` with a working `--fork` flag in `fork.profile`. DSH 0.4 requires a compatible build of the starter. The published starter package `0.4.2` only supports DSH 0.3.
 - `fork.required: true` refuses startup when neither capability exists.
-- `fork.required: false` disables branch and keeps chat running.
+- `fork.required: false` keeps chat running when branching is unavailable.
+- `fork.strategy: off` disables branch even when native services are available.
 - The bot profile and fork profile must share `DSH_HOME`.
 
 ## 6. Notes

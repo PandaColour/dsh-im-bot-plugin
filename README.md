@@ -62,6 +62,13 @@ QQ and DingTalk currently send text; rich-media upload is not implemented.
 
 ## Quick start
 
+Native branching works with DSH `0.3.0-rc.5` and `0.4.0-alpha.1`. The new
+Agent inherits stored history through the last completed turn, keeps the
+conversation's identity, workspace and preset, and uses the channel's current
+model selection. See [branch behavior](docs/architecture.md#native-or-cli-branch-fork)
+for the CLI requirements. Keep separate data directories when testing different
+DSH versions because older hosts may be unable to read upgraded data.
+
 ```bash
 npm ci
 npm test

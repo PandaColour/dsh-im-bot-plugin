@@ -102,3 +102,174 @@ test('silent followup waits until the previous driver retires and respects cance
   assert.equal((await (await canceled).result).error, 'canceled')
   assert.equal(ctx.handle.agent.last.content[0].text, 'silent')
 })
+
+function forkFixture({ cursor = 5, persistedEventCount, events } = {}) {
+  const ctx = fakeCtx()
+  const history = events ?? [
+    { seq: 0, type: 'session/create' },
+    { seq: 1, type: 'turn/start' },
+    { seq: 2, type: 'assistant/message' },
+    { seq: 3, type: 'turn/end' },
+    { seq: 4, type: 'turn/start' },
+    { seq: 5, type: 'assistant/message' },
+    { seq: 6, type: 'turn/end' },
+  ]
+  const calls = { observed: [], ranges: [], forks: [], creates: [], released: 0, closed: 0 }
+  const childData = { async close() { calls.closed++ } }
+  const observation = {
+    header: { cwd: '/source' }, cursor, persistedEventCount,
+    data: {
+      async readEvents(from, to) { calls.ranges.push([from, to]); return history.slice(from, to) },
+      async fork(id, options) { calls.forks.push({ id, options }); return childData },
+    },
+    [Symbol.dispose]() { calls.released++ },
+  }
+  const query = {
+    async observeSession(id, options) { calls.observed.push({ id, options }); return observation },
+  }
+  ctx.get = name => name === 'sessionQuery' ? query : undefined
+  Object.defineProperty(ctx, 'sessionQuery', {
+    get() { throw new Error('cannot get property "sessionQuery" without inject') },
+  })
+  ctx.agents.createFromData = async (data, options) => {
+    calls.creates.push({ data, options })
+    assert.equal(options.mode, 'create')
+    await options.setup({})
+    return ctx.handle
+  }
+  const runtime = new DshAgentRuntime(ctx)
+  runtime.handles.set('source', {
+    agent: {
+      session: { header: observation.header, snapshotEvents() { return history } },
+    },
+  })
+  return { ctx, runtime, calls, observation, childData }
+}
+
+test('fork copies the observed complete turn while the source keeps appending', async () => {
+  const { ctx, runtime, calls, childData } = forkFixture()
+  const mounted = []
+  const lookup = ctx.get
+  ctx.get = name => name === 'agentPresets'
+    ? {
+        presetForSession() { return 'source-preset' },
+        async resolve(id) { return { id } },
+        async mount(agentCtx, id) { mounted.push(id) },
+      }
+    : lookup(name)
+  const id = await runtime.forkSession({ sourceSessionId: 'source', workspace: '/child' })
+  assert.deepEqual(calls.observed, [{ id: 'source', options: { projectionMode: 'none' } }])
+  assert.deepEqual(calls.ranges, [[0, 6]])
+  assert.deepEqual(calls.forks, [{ id, options: { at: 3, meta: { cwd: '/child', agentPreset: 'source-preset' } } }])
+  assert.equal(calls.creates[0].data, childData)
+  assert.equal(runtime.handles.get(id), ctx.handle)
+  assert.deepEqual(mounted, ['source-preset'])
+  assert.equal(calls.released, 1)
+  assert.equal(calls.closed, 0)
+  assert.equal(ctx.agents.created, undefined)
+})
+
+test('fork excludes a cold observation recovery closer beyond the persisted prefix', async () => {
+  const { runtime, calls } = forkFixture({ cursor: 6, persistedEventCount: 6 })
+  await runtime.forkSession({ sourceSessionId: 'source' })
+  assert.deepEqual(calls.ranges, [[0, 6]])
+  assert.equal(calls.forks[0].options.at, 3)
+  assert.equal(calls.forks[0].options.meta.cwd, '/source')
+  assert.equal(calls.released, 1)
+})
+
+test('fork rejects a source without a persisted complete turn and releases its observation', async () => {
+  const { runtime, calls } = forkFixture({ cursor: 3, persistedEventCount: 3 })
+  await assert.rejects(runtime.forkSession({ sourceSessionId: 'source' }), /no completed turn/)
+  assert.equal(calls.forks.length, 0)
+  assert.equal(calls.creates.length, 0)
+  assert.equal(calls.released, 1)
+  assert.deepEqual([...runtime.handles.keys()], ['source'])
+})
+
+for (const identity of ['owner', 'other', 'group']) {
+  test(`fork retains ${identity} identity with its child's workspace and scoped template`, async () => {
+    const { runtime, calls } = forkFixture()
+    const conversation = {
+      kind: identity === 'group' ? 'group' : 'private',
+      principal: { id: 'sender', isOwner: identity !== 'other' },
+      channelId: 'channel', conversationId: 'conversation', workspace: '/source',
+    }
+    runtime.bindings.set('source', conversation)
+    runtime.templates.set('source', { template: { render: id => `template:${id}` }, text: 'source-template' })
+    const selection = { provider: 'test', model: 'test-model' }
+    runtime.models = { current: channel => channel === 'channel' ? selection : undefined }
+    const configured = []
+    runtime.setupIm = (agentCtx, id) => configured.push({ binding: runtime.bindings.get(id), text: runtime.templates.get(id).text })
+    const id = await runtime.forkSession({ sourceSessionId: 'source', workspace: '/child' })
+    assert.deepEqual(configured, [{ binding: { ...conversation, workspace: '/child' }, text: `template:${id}` }])
+    assert.equal(runtime.bindings.get('source'), conversation)
+    assert.equal(runtime.templates.get('source').text, 'source-template')
+    assert.equal(calls.creates[0].options.agentOptions, selection)
+    await runtime.releaseSession(id)
+    assert.equal(runtime.bindings.has(id), false)
+    assert.equal(runtime.templates.has(id), false)
+  })
+}
+
+test('failed fork storage releases the observation and removes child identity and template', async () => {
+  const { runtime, calls, observation } = forkFixture()
+  runtime.bindings.set('source', { identity: 'other', workspace: '/source' })
+  runtime.templates.set('source', { template: { render: () => 'child-template' } })
+  const error = new Error('storage unavailable')
+  observation.data.fork = async () => { throw error }
+  await assert.rejects(runtime.forkSession({ sourceSessionId: 'source' }), failure => failure === error)
+  assert.equal(calls.released, 1)
+  assert.equal(calls.creates.length, 0)
+  assert.deepEqual([...runtime.bindings.keys()], ['source'])
+  assert.deepEqual([...runtime.templates.keys()], ['source'])
+  assert.deepEqual([...runtime.handles.keys()], ['source'])
+})
+
+test('failed Agent setup leaves data cleanup to its new owner and does not retry', async () => {
+  const { ctx, runtime, calls } = forkFixture()
+  runtime.bindings.set('source', { identity: 'group', workspace: '/source' })
+  runtime.templates.set('source', { template: { render: () => 'child-template' } })
+  const error = new Error('preset mount failed')
+  runtime.setupIm = () => { throw error }
+  ctx.agents.createFromData = async (data, options) => {
+    calls.creates.push({ data, options })
+    try { await options.setup({}) } finally { await data.close() }
+  }
+  await assert.rejects(runtime.forkSession({ sourceSessionId: 'source' }), failure => failure === error)
+  assert.equal(calls.creates.length, 1)
+  assert.equal(calls.closed, 1)
+  assert.equal(calls.released, 1)
+  assert.equal(ctx.agents.created, undefined)
+  assert.deepEqual([...runtime.bindings.keys()], ['source'])
+  assert.deepEqual([...runtime.templates.keys()], ['source'])
+  assert.deepEqual([...runtime.handles.keys()], ['source'])
+})
+
+test('failed event read releases its observation before creating child data', async () => {
+  const { runtime, calls, observation } = forkFixture()
+  const error = new Error('read failed')
+  observation.data.readEvents = async () => { throw error }
+  await assert.rejects(runtime.forkSession({ sourceSessionId: 'source' }), failure => failure === error)
+  assert.equal(calls.released, 1)
+  assert.equal(calls.forks.length, 0)
+})
+
+test('fork transfers child data to the captured registry when its context dependency unloads', async () => {
+  const { ctx, runtime, calls, observation, childData } = forkFixture()
+  const error = new Error('Agent factory was unloaded')
+  ctx.agents.createFromData = async data => {
+    calls.creates.push(data)
+    await data.close()
+    throw error
+  }
+  observation.data.fork = async () => {
+    Object.defineProperty(ctx, 'agents', { get() { throw new Error('agents dependency is no longer available') } })
+    return childData
+  }
+  await assert.rejects(runtime.forkSession({ sourceSessionId: 'source' }), failure => failure === error)
+  assert.deepEqual(calls.creates, [childData])
+  assert.equal(calls.closed, 1)
+  assert.equal(calls.released, 1)
+  assert.deepEqual([...runtime.handles.keys()], ['source'])
+})
