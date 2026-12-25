@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { FileStore } from './src/store.js'
 import { WorkspaceManager } from './src/workspace.js'
+import { registerExpertAdmin } from './src/expert-admin.js'
 import { ExpertRuntime } from './src/expert-runtime.js'
 import { DshAgentRuntime } from './src/dsh-runtime.js'
 import { TaskHub } from './src/hub.js'
@@ -48,6 +49,7 @@ export function apply(ctx, config = {}) {
   installReadGuard(ctx, hub)
   ctx.inject(['webServer'], web => {
     web.effect(() => history.register(web.webServer, hub))
+    web.effect(() => registerExpertAdmin(web.webServer, hub))
   })
   ctx.inject(['webServer', 'modelController'], web => {
     web.effect(() => models.register(web.webServer))

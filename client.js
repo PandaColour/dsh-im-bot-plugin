@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
     .im-body .line strong{display:block;font-weight:550;margin-bottom:2px}
     .im-body .picker{padding:9px 12px;max-width:100%;font-size:14px;background:var(--dsw-alias-bg-base,transparent)}
     .im-body .picker>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .im-body .grid{display:grid;grid-template-columns:minmax(134px,1fr) 100px minmax(150px,1.5fr) 135px;align-items:center;gap:10px;min-height:78px;border-bottom:1px solid var(--ib-line)}
+    .im-body .grid{display:grid;grid-template-columns:minmax(134px,1fr) 88px minmax(0,1.5fr) 232px;align-items:center;gap:10px;min-height:78px;border-bottom:1px solid var(--ib-line)}
     .im-body .head{min-height:42px;margin-top:11px}
     .im-body .grid>:last-child{justify-self:end}
     .im-body .grid .picker{justify-self:start;border:0;padding:7px 0;font-size:13px}
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
     .im-body .controls{justify-content:flex-end;margin-top:22px}
     .im-body .inherit{display:flex;align-items:center;gap:8px;margin:19px 0;font-size:14px}
     .im-body .inherit input{accent-color:#3975f6}
-    @container(max-width:620px){.im-body .grid{grid-template-columns:1fr auto auto;min-height:88px;padding:12px 0;gap:6px}.im-body .grid .picker{grid-row:2;grid-column:1/4;max-width:95%}.im-body .head{display:none}.im-body .logo{width:26px;height:26px;border-radius:8px}.im-body .row{gap:6px}.im-body .line{padding:14px}.im-body .title{gap:8px}}
+    @container(max-width:740px){.im-body .grid{grid-template-columns:minmax(0,1fr) auto auto;min-height:88px;padding:12px 0;gap:6px}.im-body .grid .picker{grid-row:2;grid-column:1/4;max-width:95%}.im-body .head{display:none}.im-body .logo{width:26px;height:26px;border-radius:8px}.im-body .row{gap:6px}.im-body .line{padding:14px}.im-body .title{gap:8px}}
     .im-body .actions{display:flex;align-items:center;gap:10px;white-space:nowrap}
     .im-body .actions .plain{padding:7px 2px;color:var(--ib-blue)}
     .im-body .filters{display:flex;gap:5px;margin:21px 0 16px;flex-wrap:wrap}
@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({
     .im-body .reader header{padding:14px 20px;border-bottom:1px solid var(--ib-line);display:flex;align-items:center;gap:12px}
     .im-body .reader header small{white-space:nowrap;flex-shrink:0}
     .im-body .reader .thread-info{min-width:0;line-height:1.45}
-    .im-body .reader .quote-switch{margin-left:auto;white-space:nowrap;flex-shrink:0;gap:9px}
+    .im-body .reader .quote-switch{white-space:nowrap;flex-shrink:0;gap:9px}
     .im-body .quote-switch span{width:32px;height:19px;border-radius:12px;padding:3px;background:color-mix(in srgb,currentColor 28%,transparent)}
     .im-body .quote-switch span::before{display:block;content:"";width:13px;height:13px;border-radius:50%;background:white}
     .im-body .quote-switch[aria-checked=true] span{background:var(--ib-blue)}
@@ -106,10 +106,56 @@ window.__ModuleLoader__.load({
       .im-body .reader header{padding:9px;gap:6px}
       .im-body .timeline{padding:0 12px 12px}
     }
-    @container(max-width:430px){
-      .im-body .grid{grid-template-columns:1fr auto}
-      .im-body .grid .picker{grid-column:1}
-      .im-body .grid .actions{grid-row:2;grid-column:2}
+    .im-body .count{display:inline-block;min-width:20px;padding:0 5px;font-size:12px;border-radius:8px;background:color-mix(in srgb,var(--ib-blue) 10%,transparent)}
+    .im-body .reader header{flex-wrap:wrap}
+    .im-body .reader .thread-info{flex:1 0 100px;max-width:100%}
+    .im-body .reader .actions{margin-left:auto;gap:6px;flex-wrap:wrap}
+    .im-body .expert-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:17px 0;border-bottom:1px solid var(--ib-line);overflow-wrap:anywhere}
+    .im-body .expert-info{flex:1 1 300px;min-width:0}
+    .im-body .expert-info strong{font-size:15px;font-weight:550;margin-right:8px}
+    .im-body .expert-info p{margin-top:4px;font-size:13px}
+    .im-body .expert-row .actions{flex-wrap:wrap}
+    .im-body .expert-row .actions .danger{color:#da4949}
+    .im-body .expert-tabs{border-bottom:1px solid var(--ib-line);padding-bottom:12px}
+    .im-body .expert-form fieldset{min-width:0;border:0;padding:0;margin:0}
+    .im-body .expert-form h2{margin:4px 0 15px;padding-top:18px;border-top:1px solid var(--ib-line)}
+    .im-body .expert-form .field{min-width:0;margin-bottom:14px}
+    .im-body .expert-form textarea{line-height:1.55}
+    .im-body .expert-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
+    .im-body .choices{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 14px}
+    .im-body .choice{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;overflow-wrap:anywhere}
+    .im-body .choice input{flex:none;margin:0;accent-color:var(--ib-blue);width:15px;height:15px}
+    .im-body .candidates{overflow:auto;max-height:210px;margin:8px 0;overscroll-behavior:contain}
+    .im-body .candidates label{padding:8px;border-radius:8px;line-height:1.5}
+    .im-body .candidates label:hover{background:var(--ib-bg)}
+    .im-body .candidates small{display:block;font-size:12px}
+    .im-body .target-box{background:var(--ib-bg);padding:14px;border-radius:12px;min-width:0;margin-bottom:12px}
+    .im-body .target-box :is(input:not([type=checkbox]),textarea),.im-body .target-search{width:100%;min-width:0;font-size:13px}
+    .im-body .target-box .row button{flex:none}
+    .im-body .target-box textarea{resize:vertical}
+    .im-body .target-box strong{display:block;margin-bottom:8px}
+    .im-body .chips{display:flex;flex-wrap:wrap;gap:6px;max-height:140px;overflow:auto}
+    .im-body .chips button{overflow-wrap:anywhere;max-width:100%;margin-top:6px;padding:4px 8px;color:var(--ib-blue)}
+    .im-body .grant{text-align:left;overflow-wrap:anywhere}
+    .im-body .grant h2{margin-bottom:7px}
+    .im-body .grant .candidates{margin-top:16px;max-height:40vh}
+    .im-body .grant .candidates label{padding:10px}
+    .im-body .grant .choice:has(input:checked){background:color-mix(in srgb,var(--ib-blue) 8%,transparent)}
+    .im-body .grant .choice+.choice{margin-top:4px}
+    .im-body .grant fieldset{min-width:0;border:0;padding:0}
+    .im-body .expert-form .controls{position:sticky;bottom:0;margin:6px 0 0;border-top:1px solid var(--ib-line);padding:12px 0;background:var(--dsw-alias-bg-base,Canvas);flex-wrap:wrap}
+    .im-body .controls [role=alert]{flex:1 1 250px;font-size:13px}
+    @container(max-width:590px){
+      .im-body .expert-pair{grid-template-columns:minmax(0,1fr)}
+      .im-body .expert-row{gap:6px}
+      .im-body .expert-row .actions{width:100%;justify-content:space-between}
+      .im-body .expert-info{flex-basis:100%}
+      .im-body .dialog.grant{width:92cqw;padding:17px}
+    }
+    @container(max-width:550px){
+      .im-body .grid{grid-template-columns:minmax(0,1fr) auto}
+      .im-body .grid .picker{grid-column:1/-1}
+      .im-body .grid .actions{grid-row:3;grid-column:1/-1;justify-self:stretch;justify-content:space-between;flex-wrap:wrap}
     }
     `
     function icon(d, size = 16) {
@@ -242,6 +288,312 @@ window.__ModuleLoader__.load({
           notice && h('p',{className:'notice muted',role:'status'},notice)))
     }
 
+    const readTools = ['read','read_image','glob','grep']
+    const knownTools = [...readTools,'write','edit','apply_patch','str_replace_editor']
+    const targetLabels = {owner:'Owner 私聊',users:'用户私聊',groups:'群聊'}
+    const expertUrl = (channel,params={}) => 'experts?'+new URLSearchParams({channel,...params})
+    const unique = values => [...new Set(values)]
+    const splitIds = text => text.split(/[\s,，;；]+/).filter(Boolean)
+    const toggleId = (values,id) => values.includes(id) ? values.filter(x=>x!==id) : [...values,id]
+    const matches = ({name,id},query) => [name,id].some(s=>s?.toLowerCase().includes(query.trim().toLowerCase()))
+    const choice = (text,checked,onChange,key) => h('label',{className:'choice',key},
+      h('input',{type:'checkbox',checked,onChange:e=>onChange(e.target.checked)}),text)
+    function expertModel(data,expert) {
+      const inherit = expert.model==='inherit'
+      const model = data.models.find(m=>m.key===(inherit?data.currentModel:expert.model))
+      const effort = expert.reasoningEffort || (inherit && data.currentEffort) || model?.defaultEffort
+      const name = inherit ? '跟随主模型'+(model?'（'+model.name+'）':'') : model?.name || expert.modelName || '模型不可用'
+      return name+' · '+(model?.efforts.find(e=>e.id===effort)?.name || effort || (inherit?'跟随主模型强度':'模型默认强度'))
+    }
+    function scopeLabel(expert) {
+      return [expert.owner && 'Owner',expert.users.length && expert.users.length+' 位用户',
+        expert.groups.length && expert.groups.length+' 个群聊'].filter(Boolean).join('、') || '未授权'
+    }
+    function expertTargets(data) {
+      const targets = [{kind:'owner',id:'',name:'所有 Owner'}]
+      for(const kind of ['users','groups']){
+        const names = new Map(data.targets.filter(t=>t.kind===kind).map(t=>[t.id,t.name]))
+        for(const e of data.experts) for(const id of e[kind]) if(!names.has(id)) names.set(id,'')
+        for(const [id,name] of names) targets.push({kind,id,name})
+      }
+      return targets
+    }
+    const authorized = (expert,target) => target.kind==='owner'?expert.owner:expert[target.kind].includes(target.id)
+
+    // Keep the version, expert list and authorization targets in a single snapshot.
+    function useExpertData(channel,thread) {
+      const [data,setData] = useState(null)
+      const [loading,load] = useState(true)
+      const [saving,busy] = useState(false)
+      const [error,fail] = useState('')
+      const revision = React.useRef(0)
+      async function refresh(afterSave=false) {
+        const request = ++revision.current
+        load(true);fail('')
+        try {
+          const result = await api(expertUrl(channel,thread?{thread}:{}))
+          if(request===revision.current) setData(result)
+          return result
+        } catch(e) {
+          if(request===revision.current){setData(null);fail((afterSave?'保存成功，重新读取失败。':'')+e.message)}
+        } finally {if(request===revision.current) load(false)}
+      }
+      useEffect(()=>{refresh()},[channel,thread])
+      async function save(change,done) {
+        busy(true);fail('')
+        try {
+          await api(expertUrl(channel),{version:data.version,...change,...(thread?{thread}:{})})
+          const next = await refresh(true)
+          if(next) done?.(next)
+        } catch(e) {fail(e.message)}
+        finally {busy(false)}
+      }
+      return {data,loading,saving,error,refresh,save,clear:()=>fail('')}
+    }
+
+    function ExpertList({data,edit,store}) {
+      if(!data.experts.length) return h('div',{className:'empty'},
+        h('strong',null,'暂无专家'),h('small',null,'新建专家，设置职责、可用工具和授权会话。'))
+      return data.experts.map(e=>h('div',{className:'expert-row',key:e.id},
+        h('div',{className:'expert-info'},
+          h('strong',null,e.name),h('small',null,e.id),
+          h('p',{className:'muted'},expertModel(data,e)),
+          h('p',null,h('i',{className:'dot'+(e.enabled?' live':'')}),e.enabled?'已启用':'已停用',' · ',scopeLabel(e))),
+        h('div',{className:'actions'},
+          button('编辑',()=>edit({expert:e}),{disabled:store.saving}),
+          button('复制',()=>edit({expert:e,copy:true}),{className:'plain',disabled:store.saving}),
+          button(e.enabled?'停用':'启用',()=>store.save({action:e.enabled?'disable':'enable',id:e.id}),
+            {className:'plain',disabled:store.saving}),
+          button('删除',()=>{
+            if(window.confirm('确定删除专家「'+e.name+'」('+e.id+') 吗？已有的 SKILL.md 文件会保留。'))
+              store.save({action:'remove',id:e.id})
+          },{className:'plain danger',disabled:store.saving}))))
+    }
+
+    function ExpertPage({channel:[id,title],back}) {
+      const store = useExpertData(id)
+      const {data,error,saving,loading} = store
+      const [editor,edit] = useState(null)
+      const [access,tab] = useState(false)
+      const open = next => {store.clear();edit(next)}
+      const refresh = () => {
+        if(editor && !window.confirm('刷新会放弃未保存的修改，确定刷新吗？')) return
+        edit(null);store.refresh()
+      }
+      return h(React.Fragment,null,
+        button(editor?'‹  返回专家列表':'‹  返回机器人列表',editor?()=>open(null):back,{className:'plain muted back',disabled:saving}),
+        h('div',{className:'title'},h('h1',null,title+' · 专家管理'),
+          h('div',{className:'row'},button(loading?'读取中…':'刷新',refresh,{className:'plain muted',disabled:loading||saving}),
+            data?.configured && !editor && button('新建专家',()=>open({}),{className:'primary',disabled:saving}))),
+        loading ? h('div',{className:'empty muted'},'读取中…') :
+        !data ? h('div',{className:'empty error',role:'alert'},error,button('重试',refresh)) :
+        !data.configured ? h('div',{className:'empty'},h('strong',null,'尚未绑定机器人'),
+          h('small',null,'返回机器人列表，打开「管理」并保存机器人配置后即可创建专家。')) :
+        editor ? h(ExpertEditor,{channel:id,store,...editor,cancel:()=>open(null)}) :
+        h(React.Fragment,null,
+          h('div',{className:'filters expert-tabs'},
+            button('专家列表',()=>{store.clear();tab(false)},{'aria-pressed':!access,disabled:saving}),
+            button('会话授权',()=>{store.clear();tab(true)},{'aria-pressed':access,disabled:saving})),
+          !access && error && h('p',{className:'error',role:'alert'},error),
+          saving && h('p',{className:'muted',role:'status'},'保存中…'),
+          access ? h(AuthorizationList,{store}) : h(ExpertList,{data,edit:open,store})))
+    }
+
+    function TargetPicker({kind,targets,values,change,pending,type}) {
+      const [search,filter] = useState('')
+      const label = kind==='users'?'用户':'群聊'
+      const candidates = targets.filter(t=>t.kind===kind)
+      const visible = candidates.filter(t=>matches(t,search))
+      const add = () => {change(unique([...values,...splitIds(pending)]));type('')}
+      return h('div',{className:'target-box'},
+        h('strong',null,targetLabels[kind]+' · '+values.length),
+        h('input',{type:'search',value:search,placeholder:'搜索'+label+'名称或 ID','aria-label':'搜索'+label,
+          onChange:e=>filter(e.target.value),onKeyDown:e=>{if(e.key==='Enter')e.preventDefault()}}),
+        h('div',{className:'candidates'},visible.length ? visible.map(({id,name})=>
+          choice(h('span',null,name||id,name&&name!==id&&h('small',null,id)),
+            values.includes(id),()=>change(toggleId(values,id)),id)) : h('small',null,'暂无匹配项，可直接添加 ID')),
+        h('div',{className:'row'},
+          h('textarea',{name:kind,rows:2,value:pending,placeholder:'ID 用换行、逗号或空格分隔','aria-label':'添加'+label+' ID',
+            onChange:e=>type(e.target.value),onKeyDown:e=>{
+              if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();add()}
+            }}),
+          button('添加',add,{disabled:!splitIds(pending).length})),
+        h('div',{className:'chips'},values.map(id=>button((candidates.find(t=>t.id===id)?.name||id)+' ×',
+          ()=>change(toggleId(values,id)),{key:id,title:id,'aria-label':'移除'+label+' '+id}))))
+    }
+
+    function ExpertModels({data,draft,update}) {
+      const {models,currentModel,currentEffort} = data
+      const inherited = draft.model==='inherit'
+      const main = models.find(m=>m.key===currentModel)
+      const selected = inherited ? main : models.find(m=>m.key===draft.model)
+      const efforts = selected?.efforts || []
+      const supported = efforts.some(e=>e.id===draft.reasoningEffort)
+      const unavailable = draft.reasoningEffort && !supported
+      const active = (inherited && currentEffort) || selected?.defaultEffort
+      const defaultName = efforts.find(e=>e.id===active)?.name || active
+      const change = model => {
+        const next = model==='inherit'?main:models.find(m=>m.key===model)
+        update({model,reasoningEffort:next?.efforts.some(e=>e.id===draft.reasoningEffort)?draft.reasoningEffort:''})
+      }
+      return h(React.Fragment,null,
+        h('h2',null,'模型与思考强度'),
+        data.modelError && h('p',{className:'error',role:'alert'},data.modelError),
+        h('div',{className:'expert-pair'},
+          h('label',{className:'field'},'模型',
+            h('select',{name:'model',value:draft.model,onChange:e=>change(e.target.value)},
+              h('option',{value:'inherit'},'跟随主模型'+(main?' · '+main.name:'')),
+              !inherited && !selected && h('option',{value:draft.model,disabled:true},(draft.modelName||'原模型')+'（不可用）'),
+              models.map(m=>h('option',{value:m.key,key:m.key},models.some(n=>n!==m&&n.name===m.name)&&m.source?m.name+' · '+m.source:m.name)))),
+          h('label',{className:'field'},'思考强度',
+            h('select',{name:'reasoningEffort',disabled:!efforts.length&&!unavailable,
+              value:draft.reasoningEffort,onChange:e=>update({reasoningEffort:e.target.value})},
+              h('option',{value:''},(inherited?'跟随主模型':'模型默认')+(defaultName?' · '+defaultName:'')),
+              unavailable && h('option',{value:draft.reasoningEffort,disabled:true},draft.reasoningEffort+'（原设置，暂不可用）'),
+              efforts.map(e=>h('option',{value:e.id,key:e.id},e.name))))),
+        (!inherited || draft.reasoningEffort) && h('div',{className:'choices'},choice('指定模型或思考强度失败且未执行写操作时，回退到主模型一次',
+          draft.fallback,fallback=>update({fallback}))))
+    }
+
+    function ExpertEditor({channel,store,expert,copy,cancel}) {
+      const {data,saving,error,save} = store
+      const create = !expert || !!copy
+      const [detail,loaded] = useState(expert?null:{skillText:''})
+      const [readError,fail] = useState('')
+      const [pending,type] = useState({users:'',groups:''})
+      const customTools = expert?.tools.filter(t=>!knownTools.includes(t)).join(', ')||''
+      const [draft,set] = useState(()=>({
+        id:'',name:'',description:'',instructions:'',enabled:true,tools:readTools,keywords:[],fallback:false,
+        model:'inherit',reasoningEffort:'',useSkill:false,...expert,
+        ...(create?{id:'',owner:true,users:[],groups:[]}:{}),
+        ...(copy?{name:expert.name+' 副本'}:{}),
+        keywordText:expert?.keywords.join('\n')||'',customTools,
+      }))
+      const update = patch => set(old=>({...old,...patch}))
+      useEffect(()=>{
+        if(!expert) return
+        let active = true
+        api(expertUrl(channel,{id:expert.id})).then(result=>{
+          if(!active) return
+          if(result.version!==data.version) throw new Error('专家配置已变更，请刷新后重新打开。')
+          loaded(result)
+        }).catch(e=>{if(active) fail(e.message)})
+        return ()=>{active=false}
+      },[channel,expert,data.version])
+      if(!detail) return h('div',{className:'empty',role:readError?'alert':'status'},
+        h('p',{className:readError?'error':'muted'},readError||'读取专家指令…'),button('取消',cancel))
+      const skillText = draft.skillText ?? detail.skillText ?? ''
+      function submit(event) {
+        event.preventDefault()
+        const {id,name,description,instructions,enabled,owner,users,groups,fallback,model,reasoningEffort,useSkill} = draft
+        const body = {action:'save',create,id,name,description,instructions,enabled,owner,fallback:fallback && (model!=='inherit' || !!reasoningEffort),useSkill,
+          users:unique([...users,...splitIds(pending.users)]),groups:unique([...groups,...splitIds(pending.groups)]),
+          tools:draft.customTools===customTools ? draft.tools :
+            unique([...draft.tools.filter(t=>knownTools.includes(t)),...splitIds(draft.customTools)]),
+          keywords:draft.keywordText===expert?.keywords.join('\n') ? expert.keywords :
+            unique(draft.keywordText.split(/[\n,，]+/).map(w=>w.trim()).filter(Boolean))}
+        // An unrelated edit must not revalidate a model missing from today's catalog.
+        if(create || model!==expert.model || reasoningEffort!==expert.reasoningEffort) Object.assign(body,{model,reasoningEffort})
+        if(useSkill && (create || skillText!==detail.skillText)) body.skillText=skillText
+        return save(body,cancel)
+      }
+      function field(name,label,props={}) {
+        return h('label',{className:'field'},label,h(props.rows?'textarea':'input',{
+          name,value:draft[name],onChange:e=>update({[name]:e.target.value}),...props}))
+      }
+      const targets = expertTargets(data)
+      return h('form',{className:'form expert-form',onSubmit:submit},
+        h('fieldset',{disabled:saving},
+          h('div',{className:'title'},h('h2',{style:{border:0,paddingTop:0}},copy?'复制专家':create?'新建专家':'编辑专家'),
+            choice('启用专家',draft.enabled,enabled=>update({enabled}))),
+          copy && h('p',{className:'muted'},'请填写新 ID。副本默认只授权给 Owner。'),
+          h('div',{className:'expert-pair'},
+            field('id','专家 ID',{required:true,readOnly:!create,autoFocus:true,maxLength:48,pattern:'[a-z][a-z0-9_\\-]{0,47}',
+              title:'小写字母开头，可包含小写字母、数字、下划线和短横线，最多 48 位',placeholder:'小写字母开头，创建后不可修改'}),
+            field('name','名称',{required:true,maxLength:64,placeholder:'例如 报表审查'})),
+          field('description','职责',{rows:2,required:true,maxLength:800,placeholder:'说明专家擅长什么，以及何时应委派给它'}),
+          field('instructions','指令',{rows:4,maxLength:16000,placeholder:'描述工作步骤、约束和结果格式'}),
+          field('keywordText','触发关键词',{rows:2,placeholder:'每行一项，或用逗号分隔。已授权会话中命中原文时自动委派。'}),
+          h('div',{className:'choices'},choice('加载额外指令文件 SKILL.md',draft.useSkill,useSkill=>update({useSkill}))),
+          draft.useSkill && h('label',{className:'field'},'SKILL.md',
+            detail.skillError && h('span',{className:'error'},detail.skillError),
+            h('textarea',{name:'skillText',rows:7,required:true,maxLength:32000,value:skillText,placeholder:'填写额外指令，支持 Markdown',
+              onChange:e=>update({skillText:e.target.value})})),
+          h(ExpertModels,{data,draft,update}),
+          h('h2',null,'可用工具'),
+          h('div',{className:'choices'},knownTools.map(id=>choice(id,draft.tools.includes(id),
+            ()=>update({tools:toggleId(draft.tools,id)}),id))),
+          field('customTools','自定义工具 ID',{placeholder:'多个 ID 用逗号或空格分隔，仅可使用当前会话已有的工具'}),
+          h('h2',null,'授权范围'),
+          h('div',{className:'choices'},choice('所有 Owner 私聊',draft.owner,owner=>update({owner}))),
+          h('div',{className:'expert-pair'},['users','groups'].map(kind=>h(TargetPicker,{
+            key:kind,kind,targets,values:draft[kind],change:values=>update({[kind]:values}),
+            pending:pending[kind],type:text=>type({...pending,[kind]:text})})))),
+        h('div',{className:'controls'},
+          error && h('p',{className:'error',role:'alert'},error),
+          button('取消',cancel,{disabled:saving}),
+          h('button',{type:'submit',className:'primary',disabled:saving},saving?'保存中…':'保存')))
+    }
+
+    function targetTitle({kind,id,name}) {
+      return kind==='owner' ? 'Owner 私聊' : targetLabels[kind]+' · '+(name||id)
+    }
+    function GrantDialog({store,target,close}) {
+      const {data,error,loading,saving,save} = store
+      const [ids,select] = useState(()=>target?data.experts.filter(e=>authorized(e,target)).map(e=>e.id):[])
+      const submit = () => save({action:'authorize',kind:target.kind,targetId:target.kind==='owner'?'':target.id,ids},close)
+      return h('div',{className:'mask',onMouseDown:e=>{if(e.target===e.currentTarget&&!saving)close()},
+        onKeyDown:e=>{if(e.key==='Escape'&&!saving)close()}},
+        h('section',{className:'dialog grant',role:'dialog','aria-modal':true,'aria-label':'授权专家'},
+          h('h2',null,'授权专家'),
+          loading ? h('p',{className:'muted'},'读取中…') :
+          !data ? null : !target ? h('p',{className:'muted'},'当前机器人尚未绑定或会话不可用。') :
+          h(React.Fragment,null,
+            h('p',null,targetTitle(target)),
+            target.kind==='owner' ? h('small',null,'此处的授权适用于所有 Owner 私聊。') :
+              target.name && target.name!==target.id && h('small',null,target.id),
+            data.experts.length ? h('fieldset',{className:'candidates',disabled:saving},data.experts.map(e=>
+              choice(h('span',null,e.name,!e.enabled&&'（已停用）',h('small',null,e.id)),
+                ids.includes(e.id),()=>select(toggleId(ids,e.id)),e.id))) :
+              h('p',{className:'notice muted'},'暂无专家，请先在「专家管理」中新建。')),
+          error && h('p',{className:'error notice',role:'alert'},error),
+          h('div',{className:'controls'},
+            button('取消',()=>close(),{disabled:saving,autoFocus:true}),
+            !loading && !data && button('重试',()=>store.refresh()),
+            target && !!data?.experts.length && button(saving?'保存中…':'保存',submit,{className:'primary',disabled:saving||loading}))))
+    }
+
+    function AuthorizationList({store}) {
+      const {data} = store
+      const [selected,open] = useState(null)
+      const [query,search] = useState('')
+      const id = query.trim()
+      const targets = expertTargets(data).filter(t=>matches(t,query)||targetTitle(t).toLowerCase().includes(query.trim().toLowerCase()))
+      return h(React.Fragment,null,
+        h('input',{type:'search',name:'targetQuery',maxLength:256,className:'target-search','aria-label':'搜索授权会话',placeholder:'搜索用户、群聊名称或 ID',
+          value:query,onChange:e=>search(e.target.value)}),
+        !targets.length && h('div',{className:'empty muted'},'未找到匹配会话',
+          id && !/[\s,，;；]/.test(id) && h(React.Fragment,null,
+            h('small',null,'若已输入完整的平台 ID，可直接授权。'),
+            h('div',{className:'row'},
+              button('按用户 ID 授权',()=>open({kind:'users',id})),
+              button('按群 ID 授权',()=>open({kind:'groups',id}))))),
+        targets.map(t=>{
+          const names = data.experts.filter(e=>authorized(e,t)).map(e=>e.name+(e.enabled?'':'（已停用）'))
+          return h('div',{className:'expert-row',key:t.kind+':'+t.id},
+            h('div',{className:'expert-info'},
+              h('strong',null,targetTitle(t)),h('small',null,t.kind==='owner'?'适用于所有 Owner':t.name&&t.name!==t.id?t.id:''),
+              h('p',{className:'muted'},names.join('、')||'未授权专家')),
+            button('授权专家',()=>open(t),{disabled:store.saving}))
+        }),
+        selected && h(GrantDialog,{store,target:selected,close:()=>{store.clear();open(null)}}))
+    }
+
+    function ThreadGrant({channel,thread,close}) {
+      const store = useExpertData(channel,thread)
+      return h(GrantDialog,{key:store.data?.version??'loading',store,target:store.data?.target,close})
+    }
+
     const categories = { '':'全部', owner:'Owner 私聊', other:'其他私聊', group:'群聊' }
     const when = (time,short=false) => {
       const d = new Date(time)
@@ -293,6 +645,12 @@ window.__ModuleLoader__.load({
       const {rows,scroll,control,quoteReplies,setQuoteReplies} = useHistory(channel,{thread:entry.thread})
       const [saving,setSaving] = useState(false)
       const [error,fail] = useState('')
+      const [grant,open] = useState(false)
+      const [count,setCount] = useState(null)
+      function closeGrant(data) {
+        if(data?.target) setCount(data.experts.filter(e=>authorized(e,data.target)).length)
+        open(false)
+      }
       async function toggleQuotes() {
         setSaving(true)
         fail('')
@@ -307,11 +665,14 @@ window.__ModuleLoader__.load({
           h('div',{className:'thread-info'},
             h('strong',{className:'ellipsis',title:entry.peer},entry.title||entry.peer),
             h('small',{className:'ellipsis'},categories[entry.kind]+' · '+entry.total+' 条')),
-          channel==='lark' && typeof quoteReplies==='boolean' &&
-            button(h(React.Fragment,null,'引用回复',h('span',{'aria-hidden':true})),toggleQuotes,{
-              className:'plain quote-switch',role:'switch','aria-checked':quoteReplies,disabled:saving,
-              title:'在此聊天中引用触发消息发送回复和后台任务通知',
-            })),
+          h('div',{className:'actions'},
+            button(h(React.Fragment,null,'授权专家',count!==null && h('span',{className:'count'},count)),()=>open(true),{className:'plain'}),
+            channel==='lark' && typeof quoteReplies==='boolean' &&
+              button(h(React.Fragment,null,'引用回复',h('span',{'aria-hidden':true})),toggleQuotes,{
+                className:'plain quote-switch',role:'switch','aria-checked':quoteReplies,disabled:saving,
+                title:'在此聊天中引用触发消息发送回复和后台任务通知',
+              }))),
+        grant && h(ThreadGrant,{channel,thread:entry.thread,close:closeGrant,key:entry.thread}),
         error && h('div',{role:'alert',className:'error'},error),
         h('div',{className:'timeline',ref:scroll},control,
           !control&&!rows.length&&h('div',{className:'empty muted'},'该会话暂无消息'),
@@ -359,9 +720,15 @@ window.__ModuleLoader__.load({
       const [scope,edit] = useState(null)
       const [detail,show] = useState(null)
       const [history,view] = useState(null)
+      const [experts,manage] = useState(null)
+      const [counts,setCounts] = useState({})
+      function refreshCounts() {
+        api('experts').then(result=>setCounts(result.counts)).catch(()=>setCounts({}))
+      }
       const [loading,load] = useState(true)
       async function refresh() {
         load(true)
+        refreshCounts()
         try {
           const fresh = await Promise.all(channels.map(async ([id])=>{
             try {return [id,await api(id+'/state')]} catch {return [id,null]}
@@ -374,6 +741,7 @@ window.__ModuleLoader__.load({
       }
       useEffect(()=>{refresh()},[])
       return h('div',{className:'im-shell'},h('style',null,css),h('div',{className:'im-body'},
+        experts ? h(ExpertPage,{channel:experts,back:()=>{manage(null);refreshCounts()}}) :
         history ? h(History,{channel:history,back:()=>view(null)}) :
         detail ? h(BotForm,{channel:detail,state:states[detail[0]],refresh,back:()=>show(null)}) :
         h(React.Fragment,null,
@@ -396,6 +764,8 @@ window.__ModuleLoader__.load({
                 !status?(loading?'读取中':'不可用'):status.running?'运行中':status.enabled?'未运行':'已关闭'),
               h(Picker,{data,scope:id,open:edit}),
               h('div',{className:'actions'},
+                button(h(React.Fragment,null,'专家管理',h('span',{className:'count'},counts[id]??'–')),
+                  ()=>manage(channel),{className:'plain','aria-label':title+' 专家管理'}),
                 button('聊天记录',()=>view(channel),{className:'plain','aria-label':title+' 聊天记录'}),
                 button('管理',()=>show(channel),{disabled:!status,'aria-label':'管理 '+title})))
           }),

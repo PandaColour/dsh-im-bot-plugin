@@ -186,6 +186,12 @@ test('only IM actors see tools, explicit routing and hot disable apply to existi
   assert.ok(!tools.has('delegate'))
   const manage = tools.get('expert_manage')
   await manage.execute({ ...config, groups: ['team'], keywords: ['查月报'] }, { agent: parent })
+  const { version } = await manage.execute({ action:'list' }, { agent:parent })
+  await registry.saveFromWeb({ version, action:'save', id:'audit', instructions:'Web 新指令' }, () => {})
+  await assert.rejects(manage.execute({ action:'skill',id:'audit' }, { agent:parent }), /重新读取/)
+  await assert.rejects(manage.execute(config, { agent:parent }), /重新读取/)
+  await manage.execute({action:'list'}, {agent:parent})
+  assert.equal((await manage.execute({action:'skill', id:'audit'}, {agent:parent})).skillText, '')
   const next = job(group)
   next.command = '查月报'
   service.mount(parent, next)
@@ -240,8 +246,10 @@ test('model fallback runs once on a provider failure, never replays writes', asy
   assert.equal(calls[1].agentOptions, undefined)
   done(1)
   assert.equal((await pending)[0].status, 'completed')
-  const next = service.delegate(job(), parent, [{ id: 'audit', task: '更新' }])
+  const next = service.delegate(job(), parent, [{ id: 'audit', task: '更新', resume:true }])
   await step()
+  assert.equal(calls[2].agentOptions?.model, 'm')
+  assert.match(calls[2].prompt[0].text, /之前的结果摘要/)
   assert.equal(guards.get(calls[2].childId)({ name: 'write', arguments: { file_path: 'x' } }), undefined)
   await fail(2)
   assert.equal((await next)[0].status, 'blocked')
@@ -275,4 +283,79 @@ test('one unavailable instruction file does not disable other roles or allow lin
   assert.deepEqual(registry.list(owner).map(r => r.id), ['second'])
   await registry.manage(owner, { action: 'save', id: 'audit', useSkill: false })
   assert.equal(registry.list(owner).length, 2)
+})
+
+test('an expert may inherit the main model but override effort, change it and restore inheritance', async t => {
+  const { registry, service, parent, calls, done, job } = runtimeFixture(t)
+  let model = { provider: 'p', model: 'm', reasoningEffort: 'low' }
+  parent.model = { current: () => model }
+  registry.models.current = () => model
+  await registry.manage(owner, { ...config, model: 'inherit', reasoningEffort: 'high' })
+  const run = async (n, options) => {
+    const pending = service.delegate(job(), parent, [{ id:'audit', task:'分析', resume:true }])
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls[n].resumed, undefined)
+    assert.deepEqual(calls[n].agentOptions, options)
+    done(n)
+    assert.equal((await pending)[0].status, 'completed')
+  }
+  await run(0, { reasoningEffort:'high' })
+  await registry.manage(owner, { action:'save', id:'audit', reasoningEffort:'' })
+  await run(1, undefined)
+  model = { ...model, reasoningEffort:'high' }
+  await run(2, undefined)
+  await registry.manage(owner, { ...config, model:'m', reasoningEffort:'high' })
+  await run(3, model)
+  await assert.rejects(registry.manage(owner, { ...config, model:'inherit', reasoningEffort:'invalid' }), /思考强度/)
+})
+
+test('Owner instruction file edits use the same versioned store and are confined to the role', async t => {
+  const {registry,dir} = fixture(t)
+  await registry.manage(owner, { ...config, useSkill:true, skillText:'核实后输出' })
+  const {version} = await registry.manage(owner, {action:'list'})
+  assert.ok(version)
+  assert.match(registry.list(owner)[0].instructions,/核实后输出/)
+  const file = path.join(dir,'subagents/audit/SKILL.md')
+  fs.writeFileSync(file, '新版本')
+  await assert.rejects(registry.manage(owner, { ...config, version, skillText:'旧版本' }), /刷新|重新读取/)
+  assert.equal(fs.readFileSync(file, 'utf8'), '新版本')
+  await assert.rejects(registry.manage(owner, { ...config, tools:['bash'], skillText:'无效写入' }))
+  assert.equal(fs.readFileSync(file, 'utf8'), '新版本')
+  fs.renameSync(path.join(dir, 'subagents/audit'), path.join(dir, 'original'))
+  fs.symlinkSync(path.join(dir, 'original'), path.join(dir, 'subagents/audit'))
+  await assert.rejects(registry.manage(owner, { ...config, skillText:'禁止' }))
+  assert.equal(fs.readFileSync(file, 'utf8'), '新版本')
+  assert.deepEqual(registry.list(owner), [])
+})
+
+test('editing a different grant keeps current jobs alive, revocation invalidates tool calls', async t => {
+  const {registry, service, parent, calls, done, guards, job} = runtimeFixture(t)
+  await registry.manage(owner, { ...config, users:['user'] })
+  const work = service.delegate(job(other), parent, [{ id:'audit', task:'分析' }])
+  await new Promise(resolve => setImmediate(resolve))
+  const guard = guards.get(calls[0].childId)
+  const read = { name:'read', arguments:{file_path:'input.md'} }
+  // The editor sends defaulted fields even if the original Owner command omitted them.
+  await registry.saveFromWeb({ ...config, version:registry.snapshot().version, create:false,
+    users:['user','someone'], groups:[], owner:true, enabled:true, fallback:false,
+    tools:['read','read_image','glob','grep'], keywords:[], useSkill:false }, () => {})
+  assert.equal(guard(read), undefined)
+  await registry.manage(owner, { ...config, users:[] })
+  assert.ok(guard(read))
+  done(0)
+  assert.equal((await work)[0].status,'blocked')
+})
+
+test('creating an expert never replaces a retained skill that appeared during model resolution', async t => {
+  const { registry, dir } = fixture(t)
+  const file = path.join(dir, 'subagents', 'audit', 'SKILL.md')
+  const catalog = registry.models.catalog
+  registry.models.catalog = () => {
+    fs.mkdirSync(path.dirname(file), { recursive:true })
+    fs.writeFileSync(file, '需要保留')
+    return catalog()
+  }
+  await assert.rejects(registry.manage(owner, { ...config, model:'m', useSkill:true, skillText:'新指令' }))
+  assert.equal(fs.readFileSync(file,'utf8'), '需要保留')
+  assert.deepEqual(registry.read(), {})
 })

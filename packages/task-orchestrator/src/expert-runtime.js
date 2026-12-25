@@ -117,11 +117,19 @@ export class ExpertRuntime {
     const api = this.ctx.get('subagents')
     const authorized = () => active(task) && registry.account === account &&
       registry.list(task.conversation).some(r => r.id === id && digest(r) === digest(role))
+    const inherited = role.model === 'inherit'
+    // A fixed model requests its own default even when it matches the parent's model.
+    const model = inherited
+      ? (role.reasoningEffort ? { reasoningEffort: role.reasoningEffort } : undefined)
+      : { reasoningEffort: undefined, ...role.model }
+    const current = parent.model?.current?.()
+    const route = { ...current, ...model }
     const key = digest([account, task.conversationKey, task.conversation.kind, task.conversation.principal.id,
-      task.workspace, role, [...allowed]])
+      task.workspace, role, [...allowed], route.provider, route.model, route.reasoningEffort])
+    let fallback = false
     const log = (status, summary, childId) => {
       task.experts ??= {}
-      task.experts[id] = { key, status, summary, childId, rootId: parent.id, time: Date.now() }
+      task.experts[id] = { key, status, summary, childId, fallback, rootId: parent.id, time: Date.now() }
       this.hub.store.setTask(task.id, task)
       return { id, status, summary }
     }
@@ -144,10 +152,10 @@ export class ExpertRuntime {
         '本次任务\n' + item.task,
       ].filter(Boolean).join('\n\n')
       const run = { task, parent, api, allowed, signal, prompt, log, authorized, dirty: false }
-      const model = role.model === 'inherit' ? undefined : role.model
-      const resume = previous?.rootId === parent.id ? previous.childId : undefined
+      // Keep the summary, but retry the configured route instead of resuming a fallback child.
+      const resume = previous?.rootId === parent.id && !previous.fallback ? previous.childId : undefined
       const canFallback = code => role.fallback && model && !run.dirty && !signal.aborted && modelErrors.has(code)
-      let result, fallback = false
+      let result
       try {
         result = await this.execute(run, model, resume)
       } catch (err) {
@@ -156,6 +164,7 @@ export class ExpertRuntime {
         else throw err
       }
       if (fallback || (result.stopReason === 'error' && canFallback(run.failure))) {
+        fallback = true
         result = await this.execute(run)
       }
       if (signal.aborted || result.stopReason === 'aborted') return log('cancelled', '已停止。', run.childId)
