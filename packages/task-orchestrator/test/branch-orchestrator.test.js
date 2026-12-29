@@ -288,6 +288,67 @@ function handoffFixture(t, binding = {}) {
   return {bot, calls, send, sources, done, binding:()=>store.getConversation(key), at:ms=>{now=ms}}
 }
 
+test('idle rotation is opt-in, reuses until the exact gap and only releases replaced sessions', async t => {
+  const {bot, calls, send, done, binding, at} = handoffFixture(t, {sessionId:'original', lastActiveMs:1})
+  const released = []
+  bot.runtime.releaseSession = id => released.push(id)
+  async function turn(now) {
+    at(now)
+    const i = calls.length
+    const result = send('m' + i)
+    await waitFor(() => calls.length > i)
+    done(i)
+    await result
+    assert.equal(binding().lastActiveMs, now)
+    return calls[i].sessionId
+  }
+  const day = 86_400_000
+  assert.equal(await turn(day), 'original')
+  bot.config.session_gap_hours = 0.1
+  assert.equal(await turn(day + 359_999), 'original')
+  assert.deepEqual(released, [])
+  const next = await turn(day + 719_999)
+  assert.notEqual(next, 'original')
+  assert.equal(binding().sessionId, next)
+  bot.config.session_gap_hours = 0
+  assert.equal(await turn(day * 2), next)
+  assert.deepEqual(released, ['original'])
+})
+
+test('missing activity only expires a legacy session when a gap is enabled', async t => {
+  for (const enabled of [false, true]) {
+    const {bot, calls, send, done} = handoffFixture(t, {sessionId:'legacy'})
+    if (enabled) bot.config.sessionGapHours = 3
+    const task = send('m')
+    await waitFor(() => calls.length === 1)
+    done(0)
+    await task
+    assert.equal(calls[0].sessionId !== 'legacy', enabled)
+  }
+})
+
+test('idle gap starts at handoff, not at the old branch completion', async t => {
+  const {bot, calls, send, done, binding, at} = handoffFixture(t)
+  bot.config.session_gap_hours = 0.1
+  const pending = send('first')
+  await waitFor(() => calls.length === 1)
+  at(500_000)
+  await bot.forkForSession(calls[0].sessionId)
+  const old = await pending
+  at(850_000)
+  done(0)
+  await waitFor(() => old.status === 'done')
+  assert.equal(binding().sessionId, 'child')
+  assert.equal(binding().lastActiveMs, 500_000)
+  at(860_000)
+  const next = send('next')
+  await waitFor(() => calls.length === 2)
+  done(1)
+  await next
+  assert.notEqual(calls[1].sessionId, 'child')
+  assert.equal(binding().forkedFrom, undefined)
+})
+
 test('branch handoff replaces stale fork metadata and records activity before releasing the lane', async t=>{
   const {bot, calls, send, sources, done, binding, at}=handoffFixture(t,{
     sessionId:'expired',templateHash:'outdated',lastActiveMs:1,forkMode:'new_session',

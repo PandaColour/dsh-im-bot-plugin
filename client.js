@@ -60,6 +60,14 @@ window.__ModuleLoader__.load({
     .im-body .mask{position:fixed;inset:0;display:grid;place-items:center;z-index:900;background:#0004}
     .im-body .dialog{width:min(418px,92vw);max-height:88vh;overflow:auto;border-radius:20px;padding:24px;background:var(--dsw-alias-bg-base,Canvas);box-shadow:0 15px 58px #0002}
     .im-body .dialog .field{margin:17px 0}
+    .im-body .dialog.session-policy{width:min(476px,92vw)}
+    .im-body .session-policy h2{margin-bottom:12px}
+    .im-body .session-policy .title{padding:10px 0}
+    .im-body .session-policy .row{flex-wrap:wrap;gap:8px}
+    .im-body .session-policy .defaults{padding:14px;margin:16px 0 8px;border-radius:12px;background:var(--ib-bg)}
+    .im-body .session-policy .choice{font-size:14px;font-weight:550}
+    .im-body .session-policy .bots{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--ib-line)}
+    .im-body .session-policy :is(input[type=number],select){padding:6px 9px;font-size:13px}
     .im-body .controls{justify-content:flex-end;margin-top:22px}
     .im-body .inherit{display:flex;align-items:center;gap:8px;margin:19px 0;font-size:14px}
     .im-body .inherit input{accent-color:#3975f6}
@@ -117,7 +125,7 @@ window.__ModuleLoader__.load({
     .im-body .expert-row .actions{flex-wrap:wrap}
     .im-body .expert-row .actions .danger{color:#da4949}
     .im-body .expert-tabs{border-bottom:1px solid var(--ib-line);padding-bottom:12px}
-    .im-body .expert-form fieldset{min-width:0;border:0;padding:0;margin:0}
+    .im-body :is(.expert-form,.session-policy) fieldset{min-width:0;border:0;padding:0;margin:0}
     .im-body .expert-form h2{margin:4px 0 15px;padding-top:18px;border-top:1px solid var(--ib-line)}
     .im-body .expert-form .field{min-width:0;margin-bottom:14px}
     .im-body .expert-form textarea{line-height:1.55}
@@ -248,6 +256,65 @@ window.__ModuleLoader__.load({
           h('p',{className:'muted',style:{marginTop:16}},data.models.length?'从下一条消息开始生效，当前任务继续使用原模型。':'请先在 Web 设置中配置可用模型。'),
           error && h('p',{className:'error notice',role:'alert'},error),
           h('div',{className:'controls'},button('取消',close,{disabled:saving}),button(saving?'保存中…':'保存',submit,{className:'primary',disabled:saving||(!follow&&!model)}))))
+    }
+
+    function SessionEditor({close}) {
+      const [draft,set] = useState(null)
+      const [saving,busy] = useState(false)
+      const [error,fail] = useState('')
+      useEffect(()=>{
+        api('session-policy').then(({version,session_gap_hours:hours,overrides})=>{
+          set({version,enabled:hours>0,hours:hours||3,overrides})
+        }).catch(e=>fail(e.message))
+      },[])
+      function override(id,value) {
+        const overrides = {...draft.overrides}
+        if (value===undefined) delete overrides[id]
+        else overrides[id] = value
+        set({...draft,overrides})
+      }
+      async function submit(event) {
+        event.preventDefault()
+        if (!draft || saving) return
+        busy(true)
+        try {
+          await api('session-policy',{
+            version:draft.version,session_gap_hours:draft.enabled ? Number(draft.hours) : 0,
+            overrides:Object.fromEntries(Object.entries(draft.overrides).map(([id,value])=>[id,Number(value)])),
+          })
+          close()
+        } catch(e) {fail(e.message);busy(false)}
+      }
+      const hours = (name,label,value,change) => h('label',{className:'context-number'},
+        h('input',{name,type:'number',required:true,min:0.1,step:'any','aria-label':label+'空闲时长（小时）',
+          value,onChange:e=>change(e.target.value)}),'小时')
+      return h('div',{className:'mask',onMouseDown:e=>{if(e.target===e.currentTarget&&!saving)close()},
+        onKeyDown:e=>{if(e.key==='Escape'&&!saving)close()}},
+        h('form',{className:'dialog session-policy',role:'dialog','aria-modal':true,'aria-label':'会话设置',onSubmit:submit},
+          h('h2',null,'会话设置'),
+          !draft ? !error && h('p',{className:'muted'},'读取中…') :
+          h('fieldset',{disabled:saving},
+            h('p',{className:'muted'},'私聊和群聊分别计时。空闲达到设定时长后，下一条消息会开启新的模型会话。工作目录和聊天记录保留。'),
+            h('div',{className:'title defaults'},
+              h('label',{className:'choice'},h('input',{name:'sessionGapEnabled',type:'checkbox',checked:draft.enabled,autoFocus:true,
+                onChange:e=>set({...draft,enabled:e.target.checked})}),'空闲后新建会话'),
+              draft.enabled ? hours('session_gap_hours','默认',draft.hours,value=>set({...draft,hours:value})) : h('small',null,'默认关闭')),
+            h('small',null,'从前台任务结束或转后台时开始计时。最短 0.1 小时（6 分钟）。'),
+            h('div',{className:'bots'},h('strong',null,'按机器人设置'),
+              channels.map(([id,title])=>{
+                const value=draft.overrides[id]
+                const mode=value===undefined?'inherit':value===0?'off':'custom'
+                return h('div',{key:id,className:'title'},h('span',null,title),
+                  h('div',{className:'row'},
+                    h('select',{name:id+'-mode','aria-label':title+' 会话策略',value:mode,onChange:e=>{
+                      const next=e.target.value
+                      override(id,next==='inherit'?undefined:next==='off'?0:draft.hours||3)
+                    }},h('option',{value:'inherit'},'跟随默认'),h('option',{value:'off'},'关闭'),h('option',{value:'custom'},'自定义')),
+                    mode==='custom' && hours(id+'-hours',title,value,v=>override(id,v))))
+              }))),
+          error && h('p',{className:'error notice',role:'alert'},error),
+          h('div',{className:'controls'},button('取消',close,{disabled:saving}),
+            h('button',{type:'submit',className:'primary',disabled:saving||!draft},saving?'保存中…':'保存'))))
     }
 
     function LarkContextPage({back}) {
@@ -930,6 +997,7 @@ window.__ModuleLoader__.load({
       const [history,view] = useState(null)
       const [experts,manage] = useState(null)
       const [main,configure] = useState(null)
+      const [sessionEditor,showSessions] = useState(false)
       const [counts,setCounts] = useState({})
       function refreshCounts() {
         api('experts').then(result=>setCounts(result.counts)).catch(()=>setCounts({}))
@@ -956,7 +1024,8 @@ window.__ModuleLoader__.load({
         detail ? h(BotForm,{channel:detail,state:states[detail[0]],refresh,back:()=>show(null)}) :
         h(React.Fragment,null,
           h('div',{className:'title'},h('h1',null,'IM机器人'),
-            button(loading?'读取中…':'刷新',refresh,{disabled:loading,className:'plain muted'})),
+            h('div',{className:'row'},button('会话设置',()=>showSessions(true)),
+              button(loading?'读取中…':'刷新',refresh,{disabled:loading,className:'plain muted'}))),
           h('div',{className:'line'},
             h('div',null,h('strong',null,'IM 默认模型'),
               h('small',null,data?.overrides.default?'仅用于 IM，不影响 Web 对话':'跟随 Web 默认模型和思考强度')),
@@ -980,6 +1049,7 @@ window.__ModuleLoader__.load({
                 button('聊天记录',()=>view(channel),{className:'plain','aria-label':title+' 聊天记录'}),
                 button('管理',()=>show(channel),{disabled:!status,'aria-label':'管理 '+title})))
           }),
+          sessionEditor && h(SessionEditor,{close:()=>showSessions(false)}),
           scope&&h(ModelEditor,{data,scope,close:()=>edit(null),saved:next=>{update(next);edit(null)}})
         )))
     }

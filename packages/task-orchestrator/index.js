@@ -12,6 +12,7 @@ import { ImModels } from './src/models.js'
 import { runScheduledDsh } from './src/dsh-runner.js'
 import { installReadGuard } from './src/guard.js'
 import { ScheduleManager } from './src/scheduler.js'
+import { SessionPolicy } from './src/session-policy.js'
 import { createBranchManager } from './src/branch.js'
 
 export const name = 'dsh-task-orchestrator'
@@ -21,16 +22,18 @@ export function apply(ctx, config = {}) {
   const stateFile = config.stateFile || path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'im-bot', 'orchestrator.json')
   const store = new FileStore(stateFile)
   const workspaces = new WorkspaceManager(config.workspace || {})
-  const models = new ImModels(ctx, config.root || path.dirname(stateFile))
-  const history = new ChatHistory(config.root || path.dirname(stateFile))
+  const root = config.root || path.dirname(stateFile)
+  const models = new ImModels(ctx, root)
+  const history = new ChatHistory(root)
+  const sessionPolicy = new SessionPolicy(root, config.tasks)
   const runtime = new DshAgentRuntime(ctx, { models, profile: config.profile })
   const hub = new TaskHub({
     runtime,
     history,
-    eventsRoot: path.join(config.root || path.dirname(stateFile), 'extensions'),
+    eventsRoot: path.join(root, 'extensions'),
     store,
     workspaces,
-    config: config.tasks || {},
+    config: { ...config.tasks, sessionPolicy },
     logger: console,
   })
   runtime.hub = hub
@@ -48,6 +51,7 @@ export function apply(ctx, config = {}) {
   ctx.provide('tasks', hub)
   installReadGuard(ctx, hub)
   ctx.inject(['webServer'], web => {
+    web.effect(() => sessionPolicy.register(web.webServer))
     web.effect(() => history.register(web.webServer, hub))
     web.effect(() => registerExpertAdmin(web.webServer, hub))
   })

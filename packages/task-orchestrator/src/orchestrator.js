@@ -14,6 +14,7 @@ import { clearWorkerState } from './worker-state.js'
 import { ExpertRegistry } from './experts.js'
 import { requestedExperts } from './expert-tools.js'
 import { DurationStats } from './duration-stats.js'
+import { sessionGapExpired } from './session-policy.js'
 
 function defaultLogger(level, message, meta) {
   const line = `[task-orchestrator] ${message}`
@@ -349,6 +350,7 @@ export class TaskOrchestrator {
 
   async _runDefault(conversation, text, messageId, historySeq, events) {
     const key = conversationKey(conversation)
+    const requestedAt = Number(this.clock())
     const workspace = await this.workspaces.ensure(conversation, this.durationStats)
     const binding = this.store.getConversation(key) || {}
     if (binding.scheduleOnly || (!binding.key && !binding.sessionId)) {
@@ -394,7 +396,8 @@ export class TaskOrchestrator {
       return this._finish(task, { ok: false, error: '无法读取会话模板，请联系机器人管理员。' })
     }
     const fresh = Boolean(binding.sessionId && (
-      (binding.templateHash && binding.templateHash !== template.hash)
+      sessionGapExpired(this.config, this.channel.id, binding.lastActiveMs, requestedAt)
+      || (binding.templateHash && binding.templateHash !== template.hash)
       || (binding.workspace && binding.workspace !== workspace)
       || (binding.kind && binding.kind !== conversation.kind)
       || (binding.principal && binding.principal.isOwner !== conversation.principal.isOwner)
