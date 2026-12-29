@@ -96,7 +96,7 @@ test('default timeout without branch waits in foreground and delivers later', as
   assert.equal(channel.sent.at(-1).payload.text, 'later')
 })
 
-test('timeout forks a branch session and A still delivers its result', async () => {
+test('timeout defers the fork and restores A after delivery', async () => {
   const forked = []
   const branch = {
     available: true,
@@ -106,17 +106,19 @@ test('timeout forks a branch session and A still delivers its result', async () 
   const title = '周报'.repeat(19) + '📊📅'
   const pending = orchestrator.handleIncoming(message(title + '更多内容\n附件说明', 'm3'))
   await waitFor(() => calls.length === 1)
-  await waitFor(() => forked.length === 1)
+  await waitFor(() => channel.sent.length === 1)
   const task = await pending
   assert.equal(task.runtimeType, 'branch')
-  assert.equal(task.forkedSessionId, 'child-session')
-  assert.equal(store.getConversation('test:chat-1').sessionId, 'child-session')
+  assert.equal(forked.length, 0)
+  assert.equal(task.forkedSessionId, '')
+  assert.equal(store.getConversation('test:chat-1').pendingBranchJobId, task.id)
   assert.equal(channel.sent.length, 1)
   assert.equal(channel.sent[0].conversation.conversationId, 'chat-1')
   assert.equal(channel.sent[0].payload.text, `「${title}…」任务转后台执行，branch jobID = ${task.id}`)
   calls[0].resolve({ ok: true, text: answer('later') })
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(orchestrator.status(task.id).status, 'done')
+  assert.equal(store.getConversation('test:chat-1').sessionId, 'session-1')
   assert.equal(channel.sent.at(-1).payload.text, 'later')
 })
 

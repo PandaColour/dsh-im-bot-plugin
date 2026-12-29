@@ -69,8 +69,8 @@ export class ExpertRuntime {
       })
     }
     const owner = registry.isOwner(task.conversation)
-    const roles = registry.list(task.conversation)
-    const requests = task._requests ?? requestedExperts(task.command || '', roles, owner)
+    const roles = task._ackOnly ? [] : registry.list(task.conversation)
+    const requests = task._ackOnly ? [] : task._requests ?? requestedExperts(task.command || '', roles, owner)
     const state = { task, owner, roles, requests }
     this.parents.set(parent, state)
     state.dispose = registerExperts(this, parent, state)
@@ -82,7 +82,7 @@ export class ExpertRuntime {
 
   async delegate(task, parent, items, signal) {
     const state = task?._expert
-    if (!state || !active(task) || task.sessionId !== parent.id || state.registry.account !== state.account) {
+    if (task._ackOnly || !state || !active(task) || task.sessionId !== parent.id || state.registry.account !== state.account) {
       throw new Error('当前任务没有专家委派权限')
     }
     if (!Array.isArray(items) || !items.length || items.length > 8) throw new Error('每次可委派 1 到 8 个专家')

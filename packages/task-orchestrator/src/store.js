@@ -35,8 +35,10 @@ export class MemoryStore {
     return clone(this.data.tasks[id] || null)
   }
 
-  setTask(id, value) {
+  // Publish a handoff or its completion in the same snapshot as the job.
+  setTask(id, value, binding) {
     this.data.tasks[id] = clone(value)
+    if (binding) this.data.conversations[binding.key] = clone(binding)
   }
 
   setTaskCategories(categories) {
@@ -94,7 +96,10 @@ export class FileStore {
   setConversation(key, value) { this.data.conversations[key] = clone(value); this._flush() }
   removeConversation(key) { delete this.data.conversations[key]; this._flush() }
   getTask(id) { return clone(this.data.tasks[id] || null) }
-  setTask(id, value) { this.data.tasks[id] = clone(value); this._flush() }
+  setTask(id, value, binding) {
+    MemoryStore.prototype.setTask.call(this, id, value, binding)
+    this._flush()
+  }
 
   setTaskCategories(categories) {
     applyCategories(this.data.tasks, categories)

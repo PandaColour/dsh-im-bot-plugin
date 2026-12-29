@@ -299,7 +299,7 @@ window.__ModuleLoader__.load({
               h('label',{className:'choice'},h('input',{name:'sessionGapEnabled',type:'checkbox',checked:draft.enabled,autoFocus:true,
                 onChange:e=>set({...draft,enabled:e.target.checked})}),'空闲后新建会话'),
               draft.enabled ? hours('session_gap_hours','默认',draft.hours,value=>set({...draft,hours:value})) : h('small',null,'默认关闭')),
-            h('small',null,'从前台任务结束或转后台时开始计时。最短 0.1 小时（6 分钟）。'),
+            h('small',null,'任务结束、转后台或恢复原会话时重新计时。最短 0.1 小时（6 分钟）。'),
             h('div',{className:'bots'},h('strong',null,'按机器人设置'),
               channels.map(([id,title])=>{
                 const value=draft.overrides[id]

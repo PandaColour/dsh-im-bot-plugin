@@ -433,3 +433,31 @@ test('chat context tools are session-bound, Owner-only for settings and recheck 
   service.mount(parent,job(other))
   await assert.rejects(tool.execute({},{agent:parent}))
 })
+
+test('ordinary group acknowledgement cannot expose or auto-start delegated experts', async t => {
+  const {service, registry, job, parent, events, calls, done} = runtimeFixture(t)
+  await registry.manage(owner,{...config,groups:['team'],keywords:['查月报']})
+  const tools = new Map()
+  parent.ctx.tools.register = tool => { tools.set(tool.name,tool); return () => tools.delete(tool.name) }
+  parent.ctx.tools.restrict = parent.ctx.tools.guard = () => {}
+  parent.ctx.systemPrompt = { section() {} }
+  const task = job(group)
+  task.command = '查月报'
+  task._ackOnly = true
+  service.mount(parent,task)
+  const info = {agent:parent,signal:new AbortController().signal}
+  const enter = () => ({kind:'enter',messages:[{source:{kind:'user'},content:[]}]})
+  assert.equal(tools.has('delegate'),false)
+  await events['agent/pre-step'](info,enter)
+  assert.equal(calls.length,0)
+  await assert.rejects(service.delegate(task,parent,[{id:'audit',task:'分析'}]),/委派权限/)
+  task._ackOnly = false
+  task.status = 'background'
+  service.mount(parent,task)
+  assert.equal(tools.has('delegate'),true)
+  const after = events['agent/pre-step'](info,enter)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.length,1)
+  done(0)
+  assert.match(JSON.stringify(await after), /报告/)
+})

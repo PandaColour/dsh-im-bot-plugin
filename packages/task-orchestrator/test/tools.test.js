@@ -26,3 +26,25 @@ test('registers branch agent tools and forks for the current session', async () 
   assert.equal(value.forkedSessionId, 'child')
   dispose()
 })
+
+test('a group can fork on its first round, but branch cancellation is guarded until round two', async () => {
+  const tools = new Map()
+  const group = {channelId:'lark',key:'lark:g',kind:'group'}
+  const caller = {_round:1,conversation:group}
+  const canceled = []
+  const channel = {
+    taskForSession:()=>caller, status:()=>({runtimeType:'branch',conversationKey:group.key}),
+    cancel:async id=>{canceled.push(id);return {id,status:'canceled'}},
+  }
+  const hub = {conversationForSession:()=>group,channels:new Map([['lark',channel]]),
+    forkForSession:async()=>({activated:true,forkedSessionId:''})}
+  registerTaskTools({get:()=>({register:def=>tools.set(def.name,def)})},hub)
+  const exec = {agent:{id:'A'}}
+  assert.equal((await tools.get('branch_fork').execute({},exec)).activated,true)
+  const kill = () => tools.get('branch_cancel').execute({id:'old'},exec)
+  await assert.rejects(kill,/第 2 轮/)
+  assert.deepEqual(canceled,[])
+  caller._round = 2
+  await kill()
+  assert.deepEqual(canceled,['old'])
+})

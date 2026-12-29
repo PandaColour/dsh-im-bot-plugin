@@ -90,8 +90,8 @@ function renderDocument(conversation, samples, conclusion) {
     lines.push('暂无分类。首次累计满 10 条成功完成的 branch 后由模型归类。')
   }
   lines.push('', '## 怎么用',
-    '- 预计耗时较长时调用 `branch_fork`，继续处理当前任务。下一条消息可以立即开始。',
-    '- 前台运行满 5 分钟时自动尝试转后台，结果仍发回本对话。',
+    '- 预计耗时较长时先调用 `branch_fork`，继续处理当前任务。仅并发处理新消息时才复制会话，否则成功后恢复原会话。',
+    '- 前台单轮满 5 分钟时自动尝试转后台，结果仍发回本对话。',
     '- 用 `branch_status` 查看分支，用 `branch_cancel` 终止指定任务。', '')
   return lines.join('\n')
 }

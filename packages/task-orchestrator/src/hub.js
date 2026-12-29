@@ -36,6 +36,9 @@ export class TaskHub {
         branch: this.branch,
       })
       this.channels.set(channel.id, orchestrator)
+      // Lark recovers after the application identity is available on connect.
+      if (channel.id !== 'lark') void orchestrator.recoverBranches()
+        .catch(error => orchestrator.log('warn', 'branch recovery failed', String(error)))
     }
     return orchestrator
   }

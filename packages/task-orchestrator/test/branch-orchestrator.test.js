@@ -18,7 +18,7 @@ async function waitFor(predicate) {
   throw new Error('timeout')
 }
 
-test('agent fork switches the next-turn binding while A keeps running', async () => {
+test('agent handoff restores A on completion without a concurrent chat', async () => {
   const channel = { id: 'test', sent: [], async send(_c, payload) { this.sent.push(payload) } }
   const calls = []
   const runtime = {
@@ -44,8 +44,8 @@ test('agent fork switches the next-turn binding while A keeps running', async ()
   await waitFor(() => calls.length === 1)
   const result = await orchestrator.forkForSession('session-A', { alias: 'long', trigger: 'agent' })
   assert.equal(result.activated, true)
-  assert.equal(result.forkedSessionId, 'session-B')
-  assert.equal(store.getConversation('test:chat').sessionId, 'session-B')
+  assert.equal(result.forkedSessionId, '')
+  assert.equal(store.getConversation('test:chat').pendingBranchJobId, result.jobId)
   assert.equal(store.listTasks({ conversationKey: 'test:chat' })[0].runtimeType, 'branch')
   assert.deepEqual(channel.sent, [{ replyTo: 'm1', text: `「long」任务转后台执行，branch jobID = ${result.jobId}` }])
   calls[0].resolve({ ok: true, text: JSON.stringify({ action: true, reply_text: 'done' }) })
@@ -54,6 +54,8 @@ test('agent fork switches the next-turn binding while A keeps running', async ()
   assert.equal(task.status, 'done')
   assert.equal(channel.sent.at(-1).text, 'done')
   assert.equal(channel.sent.at(-1).replyTo, 'm1')
+  assert.equal(store.getConversation('test:chat').sessionId, 'session-A')
+  assert.equal(store.getConversation('test:chat').pendingBranchJobId, undefined)
 })
 
 test('branch fork limit returns activated=false without failing A', async () => {
@@ -95,7 +97,7 @@ test('branch fork limit returns activated=false without failing A', async () => 
   await pending
 })
 
-test('concurrent agent fork and timeout use one lock and create only one child', async () => {
+test('concurrent agent fork and timeout handoff just once without copying', async () => {
   const channel = { id: 'test', sent: [], async send(_c, payload) { this.sent.push(payload) } }
   const calls = []
   let forks = 0
@@ -125,7 +127,7 @@ test('concurrent agent fork and timeout use one lock and create only one child',
     orchestrator.forkForSession('session-A', { trigger: 'agent' }),
     orchestrator.forkForSession('session-A', { trigger: 'timeout' }),
   ])
-  assert.equal(forks, 1)
+  assert.equal(forks, 0)
   assert.equal(results.filter(item => item.activated && !item.already).length, 1)
   assert.ok(results.some(item => item.already === true))
   assert.deepEqual(channel.sent, [{ replyTo: 'm-race', text: `「slow」任务转后台执行，branch jobID = ${results[0].jobId}` }])
@@ -161,7 +163,7 @@ test('first turn without a completed turn clears the binding and creates B next 
   await new Promise(resolve => setTimeout(resolve, 30))
   const task = orchestrator.status(store.listTasks({ conversationKey: 'test:chat' })[0].id)
   assert.equal(task.runtimeType, 'branch')
-  assert.equal(task.forkMode, 'new_session')
+  assert.equal(store.getConversation('test:chat').pendingBranchJobId, task.id)
   assert.equal(task.forkedSessionId, '')
   assert.equal(store.getConversation('test:chat').sessionId, '')
   assert.equal(forks, 0)
@@ -269,7 +271,7 @@ function handoffFixture(t, binding = {}) {
   const calls = [], sources = []
   let now = 100_000
   const bot = new TaskOrchestrator({
-    store, clock: () => now,
+    store, clock: () => now, logger: console,
     channel: {id:'test', async send() {}},
     workspaces: {ensure: async () => '/tmp'},
     runtime: {
@@ -327,7 +329,7 @@ test('missing activity only expires a legacy session when a gap is enabled', asy
   }
 })
 
-test('idle gap starts at handoff, not at the old branch completion', async t => {
+test('restoring an unclaimed session measures idle time from background completion', async t => {
   const {bot, calls, send, done, binding, at} = handoffFixture(t)
   bot.config.session_gap_hours = 0.1
   const pending = send('first')
@@ -338,14 +340,14 @@ test('idle gap starts at handoff, not at the old branch completion', async t => 
   at(850_000)
   done(0)
   await waitFor(() => old.status === 'done')
-  assert.equal(binding().sessionId, 'child')
-  assert.equal(binding().lastActiveMs, 500_000)
+  assert.equal(binding().sessionId, calls[0].sessionId)
+  assert.equal(binding().lastActiveMs, 850_000)
   at(860_000)
   const next = send('next')
   await waitFor(() => calls.length === 2)
   done(1)
   await next
-  assert.notEqual(calls[1].sessionId, 'child')
+  assert.equal(calls[1].sessionId, calls[0].sessionId)
   assert.equal(binding().forkedFrom, undefined)
 })
 
@@ -361,15 +363,19 @@ test('branch handoff replaces stale fork metadata and records activity before re
   await bot.forkForSession(source,{trigger:'timeout'})
   const task=await pending
   const child=binding()
-  assert.deepEqual(sources,[source])
-  assert.equal(child.sessionId,'child')
+  assert.deepEqual(sources,[])
+  assert.equal(child.pendingBranchJobId, task.id)
+  assert.equal(child.sessionId,'')
   assert.equal(child.lastActiveMs,400_000)
-  assert.equal(child.forkedFrom,source)
+  assert.equal(child.forkedFrom,undefined)
   assert.equal(child.forkMode,undefined)
   assert.notEqual(child.templateHash,'outdated')
   const next=send('next')
   await waitFor(()=>calls.length===2)
   assert.equal(calls[1].sessionId,'child')
+  assert.deepEqual(sources,[source])
+  assert.equal(binding().forkedFrom,source)
+  assert.equal(binding().pendingBranchJobId,undefined)
   at(500_000)
   done(1)
   await next
@@ -400,64 +406,237 @@ test('a timeout during session replacement can fork only the new runtime ID', as
   replacement.resolve()
   await timeout
   await pending
+  assert.deepEqual(sources,[])
+  const next=send('overlap')
+  await waitFor(()=>calls.length===3)
   done(1)
+  done(2)
+  await next
   await waitFor(()=>task.status==='done')
   assert.deepEqual(sources,['live-1'])
   assert.equal(binding().sessionId,'child')
   assert.equal(binding().forkedFrom,'live-1')
 })
 
-test('handoff with no completed turn updates activity only for fresh sessions, preserving resumed history',async t=>{
-  for(const resumed of [false,true]) {
-    const {bot, calls, send, done, binding, at}=handoffFixture(t,{sessionId:resumed?'existing':'',lastActiveMs:1})
-    bot.runtime.hasCompletedTurn=()=>false
-    const pending=send('first')
-    await waitFor(()=>calls.length===1)
-    at(400_000)
-    const result=await bot.forkForSession(calls[0].sessionId)
-    const state=binding()
-    done(0)
-    const task=await pending
-    await waitFor(()=>task.status==='done')
-    assert.equal(result.activated,!resumed)
-    assert.equal(state.sessionId,resumed?'existing':'')
-    assert.equal(state.lastActiveMs,resumed?1:400_000)
-    if (!resumed) assert.equal(state.forkMode,'new_session')
+async function promote(f, index=0) {
+  const pending = f.send('long-' + index)
+  await waitFor(() => f.calls.length > index)
+  const result = await f.bot.forkForSession(f.calls[index].sessionId)
+  assert.equal(result.activated, true)
+  assert.equal(result.forkedSessionId, '')
+  const job = await pending
+  assert.equal(f.binding().pendingBranchJobId, job.id)
+  return job
+}
+
+test('no boundary, rejected copy and source ID reuse all create a new B even for resumed A', async t => {
+  for (const why of ['no-turn','throw','source','empty','unavailable']) {
+    const f = handoffFixture(t, {sessionId:'old'})
+    f.bot.runtime.hasCompletedTurn = () => why !== 'no-turn'
+    if (why === 'unavailable') f.bot.branch.available = false
+    let attempts = 0
+    f.bot.branch.fork = async () => {
+      attempts++
+      if (why === 'throw') throw new Error('no persisted boundary')
+      return why === 'source' ? 'old' : ''
+    }
+    const job = await promote(f)
+    assert.equal(attempts, 0)
+    const next = f.send('next')
+    await waitFor(() => f.calls.length === 2)
+    assert.equal(f.calls[1].sessionId, 'live-1')
+    assert.equal(attempts, ['no-turn','unavailable'].includes(why) ? 0 : 1)
+    assert.equal(job.forkMode,'new_session')
+    f.done(0)
+    f.done(1)
+    await next
+    assert.equal(f.binding().sessionId,'live-1')
   }
 })
 
-test('a handoff already copying the source prevents a late failure from replacing its child', async t=>{
-  const {bot, calls, send, binding}=handoffFixture(t,{sessionId:'A'})
-  const copying=deferred()
-  const forked=deferred()
-  bot.branch.fork=async()=>{copying.resolve();return forked.promise}
-  const pending=send('race')
-  await waitFor(()=>calls.length===1)
-  const fork=bot.forkForSession('A')
-  await copying.promise
-  calls[0].resolve({ok:false,error:'late failure'})
-  await new Promise(r=>setImmediate(r))
-  forked.resolve('B')
-  await fork
-  const task=await pending
-  assert.equal(calls.length,1)
-  await waitFor(()=>task.status==='failed')
-  assert.equal(binding().sessionId,'B')
-  assert.equal(binding().forkedFrom,'A')
+test('completion during delayed copy cannot overwrite B or revive a finished A', async t => {
+  for (const ok of [true,false]) {
+    const f = handoffFixture(t, {sessionId:'A'})
+    const copying = deferred()
+    f.bot.branch.fork = () => copying.promise
+    const job = await promote(f)
+    const next = f.send('overlap')
+    await waitFor(() => !f.binding().pendingBranchJobId)
+    if (ok) f.done(0)
+    else f.calls[0].resolve({ok:false, error:'late failure'})
+    await waitFor(() => job.status === (ok ? 'done' : 'failed'))
+    copying.resolve('B')
+    await waitFor(() => f.calls.length === 2)
+    f.done(1)
+    await next
+    assert.equal(f.binding().sessionId,'B')
+    assert.equal(f.binding().forkedFrom,'A')
+    assert.equal(f.bot.store.getTask(job.id).status,job.status)
+    assert.equal(job.forkedSessionId,'B')
+  }
 })
 
-test('a failed copy of a new session hands off, but a resumed conversation stays in front',async t=>{
-  for(const resumed of [true,false]) {
-    const {bot, calls, send, done, binding}=handoffFixture(t,{sessionId:resumed?'existing':''})
-    bot.branch.fork=async()=>{throw new Error('no persisted boundary')}
-    const pending=send('fail')
-    await waitFor(()=>calls.length===1)
-    const result=await bot.forkForSession(calls[0].sessionId)
-    done(0)
-    const task=await pending
-    await waitFor(()=>task.status==='done')
-    assert.equal(result.activated,!resumed)
-    assert.equal(binding().sessionId,resumed?'existing':'')
-    assert.equal(binding().forkMode,resumed?undefined:'new_session')
+test('only the most recent pending branch can restore, commands and duplicate messages do not claim it', async t => {
+  const f = handoffFixture(t)
+  const a = await promote(f)
+  await f.send('long-0')
+  await f.bot.handleIncoming({channelId:'test',conversationId:'chat',messageId:'cmd',text:'/status'})
+  assert.equal(f.binding().pendingBranchJobId,a.id)
+  const b = await promote(f,1)
+  f.done(0)
+  await waitFor(() => a.status==='done')
+  assert.equal(f.binding().pendingBranchJobId,b.id)
+  f.done(1)
+  await waitFor(() => b.status==='done')
+  assert.equal(f.binding().sessionId,'child')
+  assert.deepEqual(f.sources,['live-0'])
+})
+
+test('expired, changed template or changed identity never copies or resumes the busy source', async t => {
+  for (const reason of ['gap','template','owner','workspace']) {
+    const f = handoffFixture(t)
+    f.bot.config.session_gap_hours = 0.1
+    const a = await promote(f)
+    if (reason === 'gap') f.at(460_000)
+    if (reason === 'template') f.bot.store.setConversation('test:chat',{...f.binding(),templateHash:'outdated'})
+    if (reason === 'owner') f.bot.store.setConversation('test:chat',{...f.binding(),principal:{isOwner:true}})
+    if (reason === 'workspace') f.bot.workspaces.ensure = async () => '/tmp/another'
+    const next = f.send('overlap')
+    await waitFor(() => f.calls.length===2)
+    f.done(0)
+    f.done(1)
+    await next
+    await waitFor(() => a.status==='done')
+    assert.deepEqual(f.sources,[])
+    assert.equal(f.binding().sessionId,'live-1')
   }
+})
+
+test('restart only restores the matching successful job at its finish time', async t => {
+  for (const status of ['done','failed','canceled','background','missing','foreign']) {
+    const f = handoffFixture(t)
+    const job = await promote(f)
+    f.bot.tasks.clear()
+    if (status==='missing') delete f.bot.store.data.tasks[job.id]
+    else f.bot.store.setTask(job.id,{...job,sessionId:'final',finishedAt:new Date(220_000).toISOString(),
+      status:status==='foreign'?'done':status,conversationKey:status==='foreign'?'test:other':'test:chat'})
+    await f.bot.recoverBranches()
+    assert.equal(f.binding().pendingBranchJobId,undefined)
+    assert.equal(f.binding().sessionId,status==='done'?'final':'')
+    if (status==='done') assert.equal(f.binding().lastActiveMs,220_000)
+    if (status==='background') assert.equal(f.bot.store.getTask(job.id).status,'interrupted')
+  }
+})
+
+test('cancel and failure clear pending state, a live reconnect keeps it', async t => {
+  for (const cancel of [true,false]) {
+    const f = handoffFixture(t)
+    f.bot.runtime.cancel = async () => {}
+    const job = await promote(f)
+    await f.bot.recoverBranches()
+    assert.equal(f.binding().pendingBranchJobId,job.id)
+    if (cancel) await f.bot.cancel(job.id)
+    f.calls[0].resolve({ok:false,error:'stopped'})
+    await waitFor(() => job.status === (cancel?'canceled':'failed'))
+    assert.equal(f.binding().sessionId,'')
+    assert.equal(f.binding().pendingBranchJobId,undefined)
+  }
+})
+
+test('a recall while loading context does not take the claim from the running branch', async t => {
+  const f = handoffFixture(t)
+  const job = await promote(f)
+  const lookup = deferred()
+  let loading = false
+  f.bot.channel.chatContext = {build:async()=>{loading=true;return lookup.promise}}
+  const next = f.send('recall')
+  await waitFor(()=>loading)
+  await f.bot.handleRecall({messageId:'recall',conversationId:'chat'})
+  lookup.resolve('removed')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.calls.length,1)
+  assert.equal(f.binding().pendingBranchJobId,job.id)
+  assert.deepEqual(f.sources,[])
+  f.done(0)
+  await next
+  await waitFor(()=>job.status==='done')
+  assert.equal(f.binding().sessionId,job.sessionId)
+})
+
+test('a background completion during the next context lookup is visible before taking the claim', async t => {
+  const f = handoffFixture(t)
+  const job = await promote(f)
+  const lookup = deferred()
+  let loading = false
+  f.bot.channel.chatContext = {build:async()=>{loading=true;return lookup.promise}}
+  const next = f.send('next')
+  await waitFor(()=>loading)
+  f.done(0)
+  await waitFor(()=>job.status==='done')
+  lookup.resolve('next')
+  await waitFor(()=>f.calls.length===2)
+  assert.equal(f.calls[1].sessionId,job.sessionId)
+  assert.deepEqual(f.sources,[])
+  f.done(1)
+  await next
+})
+
+test('group removal while copying releases the unused child without starting or restoring any session', async t => {
+  const f = handoffFixture(t)
+  const copy = deferred()
+  const released = []
+  f.bot.runtime.releaseSession = id => released.push(id)
+  f.bot.runtime.cancel = async () => {}
+  f.bot.workspaces.remove = async () => ({removed:true})
+  f.bot.branch.fork = () => copy.promise
+  await promote(f)
+  const next = f.send('overlap')
+  await waitFor(()=>!f.binding().pendingBranchJobId)
+  const removal = f.bot.handleGroupRemoved({channelId:'test',conversationId:'chat'})
+  await new Promise(resolve=>setImmediate(resolve))
+  copy.resolve('unused')
+  f.done(0)
+  await Promise.all([next,removal])
+  assert.equal(f.binding(),null)
+  assert.equal(f.calls.length,1)
+  assert.ok(released.includes('unused'))
+})
+
+test('a stuck copy falls back after 60 seconds and a late child is disposed', async t => {
+  const f = handoffFixture(t)
+  const a = await promote(f)
+  t.mock.timers.enable({apis:['setTimeout']})
+  const copying = deferred()
+  const released = []
+  f.bot.runtime.releaseSession = id => released.push(id)
+  f.bot.branch.fork = () => copying.promise
+  const pending = f.send('overlap')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.calls.length,1)
+  t.mock.timers.tick(60_000)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.calls.length,2)
+  assert.equal(f.calls[1].sessionId,'live-1')
+  copying.resolve('late')
+  f.done(1)
+  await pending
+  f.done(0)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(a.status,'done')
+  assert.equal(f.binding().sessionId,'live-1')
+  assert.ok(released.includes('late'))
+})
+
+test('a canceled branch cannot be resumed by the next message', async t => {
+  const f = handoffFixture(t)
+  const a = await promote(f)
+  f.bot.runtime.cancel = async () => {}
+  await f.bot.cancel(a.id)
+  f.done(0)
+  const next = f.send('after')
+  await waitFor(()=>f.calls.length===2)
+  f.done(1)
+  await next
+  assert.equal(f.binding().sessionId,'live-1')
+  assert.deepEqual(f.sources,[])
 })

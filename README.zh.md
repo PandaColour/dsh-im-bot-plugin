@@ -232,7 +232,7 @@ DeepSeek Harness
 - channel 无关；
 - workspace 分配；
 - default / branch fork 状态机；
-- 5 分钟自动 fork，A 继续当前任务；
+- 前台单轮满 5 分钟自动转后台，按需复制会话；
 - 30 分钟 branch 进度；
 - 取消、状态、任务持久化；
 - agent branch_fork / branch_status / branch_cancel 工具；
@@ -328,17 +328,13 @@ other 私聊和群聊的 Agent 会注册 `tools/pre-execute` 闸门：
 branch_fork
 ```
 
-fork 只复制当前已完成历史，创建 B 作为下一轮 active session；A 继续执行当前任务，不等待 B。
+转后台会立即释放前台，原任务继续在 A 中执行。普通群首轮可以先转后台，再回复进度并续轮，第二轮起可委派专家。每个会话最多同时运行 5 个后台任务。
 
-```text
-A 继续执行当前任务
-B 承接下一轮用户消息
-5 分钟到自动 fork
-每个会话最多 5 个 active branch
-首轮没有 completed turn 时：清空 active session，下一条消息自然新建 B
-```
+- 没有新消息接管时，A 成功完成后恢复为当前会话，追问能延续执行结果。
+- A 运行期间有新消息需要处理时，才复制已完成的历史给 B。没有完整轮次或复制失败时直接新建 B。A 完成后不会覆盖 B。
+- 失败、取消或重启中断的任务不恢复。详见[延迟 Fork 规则](docs/im-web.md#后台完成后沿用哪个-session)。
 
-主动调用 `branch_fork` 和前台满 5 分钟自动切换成功后，机器人都会在原对话发送一次通知。首轮没有完整历史时也一样。任务名优先使用 `alias`，否则取用户消息首行，最多展示 40 个字符。
+主动调用 `branch_fork` 和前台单轮满 5 分钟自动切换成功后，机器人都会在原对话发送一次通知。首轮没有完整历史时也一样。任务名优先使用 `alias`，否则取用户消息首行，最多展示 40 个字符。
 
 ```text
 「汇总上周销售数据」任务转后台执行，branch jobID = task_…

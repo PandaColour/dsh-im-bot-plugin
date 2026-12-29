@@ -50,6 +50,7 @@ export function createBranchManager(ctx, config = {}, { runtime } = {}) {
   return {
     kind: kind || 'unavailable',
     available: Boolean(kind),
+    disabled: config.strategy === 'off',
     detail,
     async fork({ sourceSessionId, sourceSession, cwd }) {
       if (kind === 'native') {
@@ -61,6 +62,7 @@ export function createBranchManager(ctx, config = {}, { runtime } = {}) {
           const args = ['--profile', profile, '--session-id', String(sourceSessionId), '--fork', '--json']
           const child = spawn(process.execPath, [dshBin, ...args], {
             cwd,
+            timeout: 60_000,
             env: (() => {
               const env = { ...process.env, DSH_PROFILE: profile }
               delete env.DSH_PROFILE_DIR

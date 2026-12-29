@@ -292,6 +292,11 @@ export class DshAgentRuntime {
     return this._followup(id, text, selection, router ? plan : undefined)
   }
 
+  beginBusiness(task) {
+    // Re-read grants on the same parent before the first business round.
+    if (this.experts && task._expert) this.experts.mount(this.handles.get(task.sessionId).agent, task)
+  }
+
   async _followup(sessionId, text, selection, plan) {
     const agent = this.handles.get(sessionId)?.agent
     if (!agent) throw new Error(`agent session is not live: ${sessionId}`)

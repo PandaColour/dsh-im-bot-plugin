@@ -1,4 +1,4 @@
-const FIRST_ROUND = '【本轮要求】现在先快速回复，用一句话说明收到任务和处理计划。需要执行任务时，回复 JSON 必须显式写出 "continue": true，不能省略。把查询、脚本和文件处理放到下一轮。闲聊、感谢等无需执行任务的消息可以直接回答并写 "continue": false。'
+const FIRST_ROUND = '【本轮要求】先估算整个任务耗时。预计超过 5 分钟或明显超过同类任务的 p90 时，在回复进度前调用 branch_fork 转后台。请快速回复，用一句话说明收到任务和处理计划。需要执行任务时，回复 JSON 必须显式写出 "continue": true，不能省略。查询、脚本、文件处理和专家委派放到下一轮。闲聊、感谢等无需执行任务的消息可以直接回答并写 "continue": false。'
 
 // Match a commitment only on the first normal group reply. Private-style
 // groups keep their group identity and only opt out of this interaction.

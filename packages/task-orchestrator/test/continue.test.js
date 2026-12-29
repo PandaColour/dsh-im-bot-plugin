@@ -162,3 +162,92 @@ test('explicit expert requests never accept a main-agent success without an expe
   assert.match(sent.at(-1).text, /回执/)
   assert.doesNotMatch(sent.at(-1).text, /已成功/)
 })
+
+test('a group can hand off before acknowledging an explicit expert request, then delegate in A', async t => {
+  const first = Promise.withResolvers()
+  const {bot, starts, turns, sent} = setup(t, [first,answer('分析结果')])
+  bot.registry = {list:()=>[{id:'audit',keywords:[]}],isOwner:()=>false}
+  const mounted = []
+  bot.runtime.beginBusiness = task => {
+    mounted.push([task.sessionId, task._round, task._ackOnly, task._requests[0].id])
+    task.experts = {audit:{status:'completed'}}
+  }
+  const a = bot.handleIncoming({...group,text:'/expert audit 分析数据'})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(starts[0].task._ackOnly,true)
+  assert.match(turns[0].text,/回复进度前.*branch_fork/)
+  assert.match(turns[0].text,/p90/)
+  assert.deepEqual(sent,[])
+  const handoff = await bot.forkForSession('A')
+  assert.equal(handoff.activated,true)
+  const job = await a
+  assert.equal(sent.length,1)
+  assert.match(sent[0].text,/转后台执行/)
+  first.resolve(result(answer('收到，准备分析',true)))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(job.status,'done')
+  assert.deepEqual(mounted,[['A',2,false,'audit']])
+  assert.deepEqual(turns.map(turn=>turn.id),['A','A'])
+  assert.deepEqual(sent.slice(1).map(item=>item.text),['收到，准备分析','分析结果'])
+  assert.ok(sent.every(item=>item.replyTo==='one'))
+  assert.equal(bot.store.getConversation('lark:g').sessionId,'A')
+})
+
+test('a short group request starts business after acknowledgement without a fork or duplicate progress', async t => {
+  const {bot, starts, turns, sent} = setup(t,[answer('我来查询',true),answer('结果')])
+  bot.registry = {list:()=>[{id:'audit',keywords:['查一下']}],isOwner:()=>false}
+  bot.runtime.beginBusiness = task => {
+    assert.equal(sent.length,1)
+    assert.equal(task._requests[0].id,'audit')
+    task.experts = {audit:{status:'completed'}}
+  }
+  const task = await bot.handleIncoming(group)
+  assert.equal(task.status,'done')
+  assert.equal(task.runtimeType,'default')
+  assert.equal(starts.length,1)
+  assert.equal(turns.length,2)
+  assert.deepEqual(sent.map(item=>item.text),['我来查询','结果'])
+})
+
+test('a branch that still requests another round at the cap fails and cannot be restored', async t => {
+  const first = Promise.withResolvers()
+  const {bot, sent, turns} = setup(t, [first,answer('仍需继续',true)],{maxContinueRounds:2})
+  const pending = bot.handleIncoming(group)
+  await new Promise(resolve=>setImmediate(resolve))
+  await bot.forkForSession('A')
+  const task = await pending
+  first.resolve(result(answer('稍后给出结论',true)))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(turns.length,2)
+  assert.equal(task.status,'failed')
+  assert.match(sent.at(-1).text,/续轮上限/)
+  assert.equal(sent.at(-1).replyTo,'one')
+  assert.equal(bot.store.getConversation('lark:g').sessionId,'')
+  assert.equal(bot.store.getConversation('lark:g').pendingBranchJobId,undefined)
+})
+
+test('the five-minute timer restarts per foreground round and never re-promotes a branch', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  const one = Promise.withResolvers(), two = Promise.withResolvers()
+  const {bot, turns, sent} = setup(t,[one,two])
+  const pending = bot.handleIncoming(group)
+  const flush = () => new Promise(resolve=>setImmediate(resolve))
+  await flush()
+  t.mock.timers.tick(240_000)
+  one.resolve(result(answer('稍后给你结果',true)))
+  await flush()
+  assert.equal(turns.length,2)
+  t.mock.timers.tick(60_001)
+  await flush()
+  assert.equal(bot.taskForSession('A').status,'running')
+  t.mock.timers.tick(240_000)
+  await flush()
+  const task = await pending
+  assert.equal(task.status,'background')
+  assert.equal(task.forkTrigger,'timeout')
+  t.mock.timers.tick(300_000)
+  two.resolve(result(answer('完成')))
+  await flush()
+  assert.equal(sent.filter(item=>item.text.includes('branch jobID')).length,1)
+  assert.equal(bot.store.getConversation('lark:g').sessionId,'A')
+})

@@ -38,7 +38,7 @@ Orchestrator:
 - owner / other / group identity handling;
 - read guard for other/group Agents;
 - final_answer parsing, same-session correction, and fresh-session retry;
-- 5-minute branch fork with A continuing the current task and B taking the next turn;
+- background handoff on request or after five minutes in a round. A concurrent message gets a fork. Otherwise a successful job restores its original session.
 - native Host fork or CLI `dsh-cmd-starter >= 0.4.0` fork;
 - up to five active branches per conversation;
 - branch status/cancel tools and 30-minute progress;

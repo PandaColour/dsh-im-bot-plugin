@@ -124,7 +124,8 @@ At startup the orchestrator checks which services the profile provides.
 - For CLI branching, the orchestrator checks `fork.profile` for `dsh-cmd-starter >= 0.4.0` and the
   `--fork` flag. Both profiles must share `DSH_HOME`.
 - Missing branch support prevents startup when `fork.required` is true. With
-  `required: false`, branch tools are disabled and chat continues.
+  `required: false`, handoff remains available and concurrent work can start
+  with a fresh session. Explicit `strategy: off` disables handoff.
 
 A native fork reads only the observation's stored event range and copies its
 last completed turn prefix through `data.fork`. Live events appended after the
@@ -138,8 +139,12 @@ accepts child data, the Agent registry owns its writer and failure cleanup.
 Failed creation removes child identity/template bindings without retrying
 another API or CLI. Already stored history may remain.
 
-The original session continues the current task. The child becomes the active
-session for the next turn. Up to five active branches are allowed
+Handoff atomically persists the background job and its pending ID, then
+releases the conversation lane. A successful unclaimed job restores its final
+session and advances the idle clock to completion. A new message claims the ID
+before awaiting a copy. Only then does a running job need a child, and its late
+completion can no longer replace that child. Failed, interrupted and canceled
+jobs cannot restore the session. Up to five active branches are allowed
 per conversation. A read-only headless session classifies successful branch
 jobs at 10 completions and each subsequent multiple of 50. It receives the
 prior conclusion, newly completed jobs and their pre-trigger chat context.

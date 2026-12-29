@@ -14,7 +14,7 @@ export function registerTaskTools(ctx, hub) {
   const disposers = []
   disposers.push(tools.register({
     name: 'branch_fork',
-    description: 'Fork the current IM task and continue working immediately. On success the bot automatically notifies this chat with the task name and job ID. Do not repeat the notice.',
+    description: 'Move the current IM task to the background before long work, including on the first group round. An empty forkedSessionId is normal. On success the bot automatically notifies this chat with the task name and job ID. Do not repeat the notice.',
     parameters: {
       type: 'object',
       properties: {
@@ -60,6 +60,9 @@ export function registerTaskTools(ctx, hub) {
       if (!conversation) throw new Error('no IM conversation is bound to this session')
       const channel = hub.channels.get(conversation.channelId)
       if (!channel) throw new Error('IM channel is not loaded')
+      if (conversation.kind === 'group' && (channel.taskForSession(exec.agent.id)?._round ?? 1) < 2) {
+        throw new Error('群聊从第 2 轮起可以终止后台任务')
+      }
       const target = channel.status(String(args.id || ''))
       if (target?.conversationKey !== conversation.key || target.runtimeType !== 'branch') throw new Error('当前会话中没有这个分支')
       const task = await channel.cancel(String(args.id || ''))
