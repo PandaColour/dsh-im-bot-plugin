@@ -38,7 +38,7 @@ export function apply(ctx, config = {}) {
   const scheduler = new ScheduleManager(hub, {
     concurrency: config.tasks?.schedulerConcurrency,
     intervalMs: Number(config.tasks?.schedulerIntervalMs || 60000), logger: console,
-    run: options => runScheduledDsh({ ...options, ...runtime.backgroundOptions(options.channelId) }),
+    run: options => runScheduledDsh({ ...options, ...runtime.workerOptions(options.channelId, options.conversation) }),
   })
   hub.scheduler = scheduler
   scheduler.start()
@@ -53,6 +53,7 @@ export function apply(ctx, config = {}) {
   })
   ctx.inject(['webServer', 'modelController'], web => {
     web.effect(() => models.register(web.webServer))
+    web.effect(() => models.main.register(web.webServer))
   })
   ctx.effect(() => async () => {
     scheduler.stop()

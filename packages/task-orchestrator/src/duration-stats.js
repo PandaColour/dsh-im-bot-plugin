@@ -190,6 +190,7 @@ export class DurationStats {
       const batch = completed.sort((a, b) => Date.parse(a.finishedAt) - Date.parse(b.finishedAt))
         .slice(last, target).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
       const result = await this.classifier({
+        conversation: task.conversation,
         responseRoot: this.getResponseRoot?.(), conversationId: task.conversation?.conversationId,
         cwd: task.workspace,
         prompt: this._prompt(batch, state.conclusion),

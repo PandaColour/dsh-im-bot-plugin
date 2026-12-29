@@ -1,3 +1,5 @@
+import { MainAgents } from './main-agents.js'
+import { ModelRoutes } from './model-routes.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { writeJson } from './admin.js'
@@ -14,13 +16,16 @@ function selection(value) {
 export class ImModels {
   constructor(ctx, root) {
     this.ctx = ctx
+    this.main = new MainAgents(this, root)
+    this.routes = new ModelRoutes(ctx)
     this.file = path.join(root, 'models.json')
     this.overrides = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : {}
   }
 
-  current(channel) {
-    return selection(this.overrides[channel] ?? this.overrides.default
+  current(channel, kind) {
+    const base = selection(this.overrides[channel] ?? this.overrides.default
       ?? this.ctx.get('agentDefaultModel')?.currentSelection())
+    return kind ? this.main.resolve(channel, kind, base) : base
   }
 
   async catalog() {

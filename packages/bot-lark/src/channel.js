@@ -1,3 +1,4 @@
+import { LarkContext } from './context.js'
 import { EventEmitter } from 'node:events'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -16,24 +17,25 @@ const GROUP_EVENTS = new Map([
 ])
 const EVENT_KEYS = ['im.message.receive_v1', ...GROUP_EVENTS.keys()]
 
-function parseContent(raw) {
+function parseContent(raw, mentions = []) {
   if (!raw) return ''
-  if (typeof raw !== 'string') return JSON.stringify(raw)
   try {
-    const value = JSON.parse(raw)
+    const value = typeof raw === 'string' ? JSON.parse(raw) : raw
     if (typeof value === 'string') return value
     if (Array.isArray(value?.content)) {
-      return value.content
-        .map(item => {
-          if (item?.tag === 'text') return item.text || ''
-          if (item?.tag === 'at') return ''
-          return ''
-        })
-        .join('')
+      const parts = value.content.flat().map(item => {
+        if (item?.tag === 'at') {
+          const target = mentions.find(m=>item.user_id && (m?.id?.open_id || m?.id || m?.open_id)===item.user_id)
+          const name = item.user_name || target?.name || item.user_id || ''
+          return target?.key || '@'+name
+        }
+        return item?.text || item?.href || (item?.tag ? '['+item.tag+']' : '')
+      })
+      return [value.title,parts.join('')].filter(Boolean).join('\n')
     }
     if (typeof value?.text === 'string') return value.text
   } catch {}
-  return raw
+  return typeof raw === 'string' ? raw : JSON.stringify(raw)
 }
 
 function unwrap(event) {
@@ -48,6 +50,7 @@ export class LarkChannel extends EventEmitter {
     larkCliHome = '',
     owners = [],
     group = {},
+    contextRoot,
     env = process.env,
     logFile = '',
   } = {}) {
@@ -58,6 +61,7 @@ export class LarkChannel extends EventEmitter {
     this.larkCliHome = larkCliHome
     this.owners = new Set(owners)
     this.group = { privateGroups: [], replyOn: 'mention', ...group }
+    this.chatContext = new LarkContext(this, contextRoot)
     this.env = { ...env }
     if (profile) this.env.LARK_CLI_PROFILE = profile
     if (larkCliHome) this.env.LARK_CLI_HOME = larkCliHome
@@ -71,6 +75,10 @@ export class LarkChannel extends EventEmitter {
   }
 
   applySettings({ profile = this.profile, larkCli = this.larkCli, larkCliHome = this.larkCliHome, owners = [], group = {} } = {}) {
+    if (profile !== this.profile) {
+      this.botOpenId = this.botName = ''
+      this.botOpenIdRetryAt = 0
+    }
     this.profile = String(profile || '')
     this.larkCli = String(larkCli || 'lark-cli')
     this.larkCliHome = String(larkCliHome || '')
@@ -318,10 +326,11 @@ export class LarkChannel extends EventEmitter {
     const messageType = String(message?.message_type || event?.message_type || 'text')
     if (!['text', 'post'].includes(messageType)) return
     const content = message?.content?.text ?? message?.content ?? event?.content
-    let text = parseContent(content)
+    const tags = message?.mentions ?? event?.mentions
+    const mentions = Array.isArray(tags) ? tags : []
+    let text = parseContent(content, mentions)
     // Lark leaves a placeholder in front of commands in mention-only groups.
     if (isGroup && /\/quote(?:\s|$)/i.test(text)) {
-      const mentions = message?.mentions || event?.mentions || []
       const bot = mentions.find(item =>
         (this.botOpenId && (item?.id?.open_id || item?.id) === this.botOpenId)
         || (this.botName && item?.name === this.botName))
@@ -332,6 +341,9 @@ export class LarkChannel extends EventEmitter {
       }
     }
     this.emit('message', {
+      createTime: message?.create_time ?? event?.create_time,
+      quoteId: message?.parent_id || event?.parent_id || message?.reply_to || event?.reply_to || message?.root_id || event?.root_id || '',
+      mentions,
       channelId: this.id,
       conversationId: chatId,
       messageId,
@@ -392,10 +404,10 @@ export class LarkChannel extends EventEmitter {
     return items.map(item => String(item?.chat_id || '')).filter(Boolean)
   }
 
-  _run(args, input = '') {
+  _run(args, input = '', timeout = 0) {
     return new Promise((resolve, reject) => {
       const proc = spawn(this.larkCli, args, {
-        env: this.env,
+        env: this.env, timeout,
         stdio: ['pipe', 'pipe', 'pipe'],
         shell: process.platform === 'win32',
       })

@@ -246,6 +246,7 @@ test('model fallback runs once on a provider failure, never replays writes', asy
   assert.equal(calls[1].agentOptions, undefined)
   done(1)
   assert.equal((await pending)[0].status, 'completed')
+  service.routes.now = () => Date.now() + 31000 // transient cooldown has elapsed
   const next = service.delegate(job(), parent, [{ id: 'audit', task: '更新', resume:true }])
   await step()
   assert.equal(calls[2].agentOptions?.model, 'm')
@@ -263,7 +264,7 @@ test('model keys disambiguate Web models, privileged tools cannot be granted', a
   assert.ok(a.key && a.key !== b.key)
   await registry.manage(owner, { ...config, model: b.key })
   assert.equal(registry.list(owner)[0].model.provider, 'b')
-  for (const name of ['interrupt_agent','cua_run_code','workflow','plugin_manager','list_agents']) {
+  for (const name of ['main_agent_manage','interrupt_agent','cua_run_code','workflow','plugin_manager','list_agents']) {
     await assert.rejects(registry.manage(owner, { ...config, tools: [name] }))
   }
 })
@@ -337,7 +338,7 @@ test('editing a different grant keeps current jobs alive, revocation invalidates
   const read = { name:'read', arguments:{file_path:'input.md'} }
   // The editor sends defaulted fields even if the original Owner command omitted them.
   await registry.saveFromWeb({ ...config, version:registry.snapshot().version, create:false,
-    users:['user','someone'], groups:[], owner:true, enabled:true, fallback:false,
+    users:['user','someone'], groups:[], owner:true, enabled:true, fallback:'inherit',
     tools:['read','read_image','glob','grep'], keywords:[], useSkill:false }, () => {})
   assert.equal(guard(read), undefined)
   await registry.manage(owner, { ...config, users:[] })
@@ -358,4 +359,77 @@ test('creating an expert never replaces a retained skill that appeared during mo
   await assert.rejects(registry.manage(owner, { ...config, model:'m', useSkill:true, skillText:'新指令' }))
   assert.equal(fs.readFileSync(file,'utf8'), '需要保留')
   assert.deepEqual(registry.read(), {})
+})
+
+test('experts share ordered backups and skip routes already exhausted by the current main session',async t=>{
+  const {registry,service,job,parent,calls,done,events}=runtimeFixture(t)
+  const route=(p,effort)=>({provider:p,model:p,...effort&&{reasoningEffort:effort}})
+  const main=route('a'), current=route('b','high'), last=route('c','max')
+  registry.models.main={fallback:()=>[current,last]}
+  registry.models.catalog=async()=>({models:[main,current,last].map(m=>({...m,efforts:[{id:'high'},{id:'max'}]}))})
+  parent.model={current:()=>current}
+  await registry.manage(owner,config)
+  const task=job()
+  task._modelPlan={routes:[main,current,last],choice:{index:1,selection:current}}
+  const pending=service.delegate(task,parent,[{id:'audit',task:'验证'}])
+  const step=()=>new Promise(r=>setImmediate(r))
+  await step()
+  assert.equal(calls[0].agentOptions,undefined)
+  assert.equal(typeof events['agent/request-finish'],'function')
+  await events['agent/request-finish']({agent:{id:calls[0].childId},config:{provider:'b'},
+    reason:{kind:'error',failure:{code:'AUTH'}}},()=>{})
+  calls[0].done.resolve({stopReason:'error'})
+  await step()
+  assert.deepEqual(calls[1]?.agentOptions,last)
+  done(1)
+  assert.equal((await pending)[0].status,'completed')
+  assert.equal(task.experts.audit.fallback,true)
+  assert.match([...task._expertRouteNotices][0],/专家.*已切换至 c/)
+  service.routes.now = () => Date.now() + 301000 // credentials recovered
+  const [a,b,c]=await registry.manage(owner,{action:'models'})
+  await registry.manage(owner,{...config,model:b.key,fallback:[{model:c.key,reasoningEffort:'max'},{model:a.key}]})
+  const second=service.delegate(job(),parent,[{id:'audit',task:'固定相同模型'}])
+  await step()
+  assert.deepEqual(calls[2].agentOptions,current)
+  done(2)
+  await second
+  await registry.manage(owner,{...config,fallback:[]})
+  const stop=service.delegate(job(),parent,[{id:'audit',task:'禁止回退'}])
+  await step()
+  await events['agent/request-error']({agent:{id:calls[3].childId},failure:{code:'SERVER'}},()=>{})
+  calls[3].done.resolve({stopReason:'error'})
+  assert.equal((await stop)[0].status,'blocked')
+  assert.equal(calls.length,4)
+})
+
+test('chat context tools are session-bound, Owner-only for settings and recheck current grants',async t=>{
+  const {service,job,registry,parent}=runtimeFixture(t)
+  const tools=new Map()
+  parent.ctx.tools.register=tool=>{tools.set(tool.name,tool);return ()=>tools.delete(tool.name)}
+  parent.ctx.tools.restrict=()=>{}
+  parent.ctx.tools.guard=()=>{}
+  let prompt
+  parent.ctx.systemPrompt={section:s=>{prompt=s}}
+  registry.channel.chatContext={
+    recent:c=>({chat:c.conversationId}),
+    manage:({action},version)=>action==='list'?{version:'v'}:{version},
+  }
+  service.mount(parent,job())
+  const admin=tools.get('lark_context_manage')
+  assert.ok(admin)
+  assert.match(prompt.text(),/lark_recent_messages/)
+  assert.match(prompt.text(),/lark_context_manage/)
+  await admin.execute({action:'list'},{agent:parent})
+  assert.equal((await admin.execute({action:'set_default',count:5},{agent:parent})).version,'v')
+  registry.channel.owners.clear()
+  await assert.rejects(admin.execute({action:'set_default',count:6},{agent:parent}))
+  service.mount(parent,job(group))
+  assert.ok(!tools.has('lark_context_manage'))
+  const tool=tools.get('lark_recent_messages')
+  assert.ok(tool)
+  assert.doesNotMatch(prompt.text(),/lark_context_manage/)
+  assert.equal((await tool.execute({chatId:'dm'},{agent:parent})).chat,'team')
+  await assert.rejects(tool.execute({},{agent:{id:'foreign'}}))
+  service.mount(parent,job(other))
+  await assert.rejects(tool.execute({},{agent:parent}))
 })

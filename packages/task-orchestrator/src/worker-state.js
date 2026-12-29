@@ -56,7 +56,7 @@ function replace(file, text) {
   }
 }
 
-export async function prepareWorker({ cwd, responseRoot, conversationId, profile, selection, systemPrompt }) {
+export async function prepareWorker({ cwd, responseRoot, conversationId, profile, selection, systemPrompt, monitor }) {
   const dir = chatDirectory(responseRoot, conversationId, true)
   const patch = path.join(dir, 'worker.patch.yml')
   const unlock = await lockStartup(dir)
@@ -68,7 +68,7 @@ export async function prepareWorker({ cwd, responseRoot, conversationId, profile
       const file = path.join(dir, 'prompt.md')
       replace(file, systemPrompt)
       rows.push({ insert: [{
-        id: 'im-task-prompt', name: new URL('./headless-prompt.js', import.meta.url).href, config: { file },
+        id: 'im-task-prompt', name: new URL('./headless-prompt.js', import.meta.url).href, config: { file, ...(monitor ? {selection} : {}) },
       }] })
     }
     replace(patch, JSON.stringify(rows))

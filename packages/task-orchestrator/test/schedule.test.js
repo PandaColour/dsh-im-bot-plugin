@@ -271,3 +271,15 @@ test('cycle countdown continues while DSH runs, without counting skipped starts'
   jobs[1].resolve(done)
   await settle()
 })
+
+test('scheduler routes with the original identity and never requeues a partially executed one-shot job',async t=>{
+  const {store,chat,jobs,scheduler,conversation,replies}=fixture(t)
+  store.setConversation(conversation.key,conversation)
+  scheduler.add({conversation,text:'report',timing:{kind:'once'}})
+  await scheduler.tick()
+  assert.equal(jobs[0].input.conversation?.principal.id,chat.principal.id)
+  jobs[0].resolve({ok:false,error:'工具已执行',noReplay:true})
+  await settle()
+  assert.equal(scheduler.list(conversation)[0].enabled,false)
+  assert.doesNotMatch(replies.at(-1),/下一轮重试/)
+})

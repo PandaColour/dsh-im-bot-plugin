@@ -284,3 +284,54 @@ test('a worker waiting during group removal cannot recreate the deleted chat fil
   assert.equal(fs.existsSync(startup.patch), false)
   assert.equal(fs.existsSync(path.join(folder, 'prompt.md')), false)
 })
+
+test('scheduled failover requires a confirmed first-step failure, resumes the original session without replay',async t=>{
+  const {run,calls}=fixture(t)
+  fs.writeFileSync(process.env.DSH_BIN,`
+    const fs = require('node:fs')
+    const arg = name => process.argv[process.argv.indexOf(name)+1]
+    const rows=JSON.parse(fs.readFileSync(arg('--patch')))
+    const route=rows.find(r=>r.id==='agent-default-model').config
+    const input=fs.readFileSync(0,'utf8')
+    fs.appendFileSync(process.env.DSH_HOME+'/calls',JSON.stringify({route,input,sid:arg('--session-id')})+'\\n')
+    if (route.model==='first') {
+      if(process.env.DSH_IM_ROUTE_FD) fs.writeSync(4,JSON.stringify({code:'SERVER',step:input==='unsafe'?2:1,sessionId:'original-session'}))
+      process.exit(1)
+    }
+    console.log(JSON.stringify({type:'final',sessionId:'original-session',text:'ok'}))
+  `)
+  const { ModelRoutes } = await import('../src/model-routes.js')
+  const options={systemPrompt:'rules',selection:{provider:'p',model:'first'},
+    backups:[{provider:'q',model:'second',reasoningEffort:'max'}]}
+  const r=await run({...options,router:new ModelRoutes(),prompt:'original job'})
+  assert.equal(r.ok,true)
+  assert.match(r.routeNotice,/second/)
+  assert.equal(calls().length,2)
+  assert.equal(calls()[1].sid,'original-session')
+  assert.deepEqual(calls()[1].route,options.backups[0])
+  assert.doesNotMatch(calls()[1].input,/original job/)
+  const stopped=await run({...options,router:new ModelRoutes(),prompt:'unsafe'})
+  assert.equal(stopped.ok,false)
+  assert.equal(stopped.noReplay,true)
+  assert.equal(calls().length,3)
+})
+
+test('DSH 0.4 headless patch reports only root terminal request failures via private fd', async t=>{
+  const events={},reports=[]
+  t.mock.method(fs,'writeSync',(fd,bytes)=>{assert.equal(fd,4);reports.push(JSON.parse(bytes))})
+  process.env.DSH_IM_ROUTE_FD='4'
+  const agent={id:'root',session:{header:{}},model:{select(){}},ctx:{get:()=>({section(){}})}}
+  installPrompt({on:(name,fn)=>{events[name]=fn}},{file:import.meta.filename,selection:{provider:'p'}})
+  events['agent/created']({agent})
+  const info={agent,step:1,config:{provider:'p'},reason:{kind:'error',failure:{code:'SERVER'}}}
+  const end=()=>events['session/event'](agent,{type:'turn/end',data:{reason:{kind:'error',error:{code:'SERVER'}}}})
+  assert.equal(typeof events['agent/request-finish'],'function')
+  await events['agent/request-finish']({...info,agent:{id:'x'}},()=>{})
+  end()
+  await events['agent/request-finish'](info,()=>({kind:'retry'}))
+  end()
+  assert.deepEqual(reports,[])
+  await events['agent/request-finish'](info,()=>{})
+  end()
+  assert.deepEqual(reports,[{code:'SERVER',sessionId:'root',step:1}])
+})

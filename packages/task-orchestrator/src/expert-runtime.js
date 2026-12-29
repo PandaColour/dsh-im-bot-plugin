@@ -1,3 +1,4 @@
+import { candidates, sameModel, ModelRoutes, notice, onModelFailure } from './model-routes.js'
 import { randomUUID } from 'node:crypto'
 import { digest, nativeDelegation, readTools } from './experts.js'
 import { expertPrompt, registerExperts, requestedExperts } from './expert-tools.js'
@@ -5,9 +6,6 @@ import { protectExpert } from './expert-guard.js'
 
 const blocked = (id, summary) => ({ id, status: 'blocked', summary })
 const active = task => ['running', 'background'].includes(task.status)
-const modelErrors = new Set(['NO_ADAPTER', 'MODEL_UNAVAILABLE', 'MODEL_NOT_FOUND', 'UNKNOWN_MODEL',
-  'MODEL_UNSUPPORTED', 'UNSUPPORTED_REASONING_EFFORT', 'MISSING_CREDENTIAL', 'RATE_LIMIT', 'SERVER',
-  'AUTH', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED'])
 const summaryOf = result => (result.output || []).filter(b => b.type === 'text')
   .map(b => b.text).join('\n').trim().slice(0, 12000)
   .replace(/\bsk-[\w-]{12,}|Bearer\s+\S+/gi, '[redacted]')
@@ -17,6 +15,7 @@ const summaryOf = result => (result.output || []).filter(b => b.type === 'text')
 export class ExpertRuntime {
   constructor(ctx, hub) {
     this.ctx = ctx
+    this.routes = new ModelRoutes(ctx)
     this.hub = hub
     this.children = new Map()
     this.parents = new WeakMap()
@@ -36,10 +35,9 @@ export class ExpertRuntime {
       const run = this.children.get(agent.id)
       if (run) protectExpert(agent, run)
     })
-    ctx.on('agent/request-error', ({ agent, failure }, next) => {
-      const run = this.children.get(agent.id)
-      if (run) run.failure = failure.code
-      return next()
+    onModelFailure(ctx, ({agent, failure, provider}) => {
+      const run = this.children.get(agent?.id)
+      if (run && (!provider || provider === run.provider)) run.failure = failure
     })
     ctx.on('subagent/end', info => {
       const run = this.children.get(info.id)
@@ -118,12 +116,23 @@ export class ExpertRuntime {
     const authorized = () => active(task) && registry.account === account &&
       registry.list(task.conversation).some(r => r.id === id && digest(r) === digest(role))
     const inherited = role.model === 'inherit'
-    // A fixed model requests its own default even when it matches the parent's model.
-    const model = inherited
-      ? (role.reasoningEffort ? { reasoningEffort: role.reasoningEffort } : undefined)
-      : { reasoningEffort: undefined, ...role.model }
     const current = parent.model?.current?.()
-    const route = { ...current, ...model }
+    const router = registry.models?.routes ?? this.routes
+    const main = task._modelPlan
+    const primary = inherited ? { ...current, ...(role.reasoningEffort ? {reasoningEffort:role.reasoningEffort} : {}) } : role.model
+    let backups = role.fallback
+    if (backups === 'inherit') {
+      const shared = main?.backups ?? registry.models?.main?.fallback(task.conversation.channelId) ?? []
+      backups = inherited && main ? main.routes.slice(main.choice.index+1) : shared
+    } else if (typeof backups === 'boolean') {
+      // Preserve the original explicit "retry with parent" option, including a strength-only override.
+      backups = backups && (!inherited || role.reasoningEffort) ? [current] : []
+    }
+    const routeList = role.fallback === true ? [primary,...backups] : candidates(primary,backups)
+    if (!routeList.length) routeList.push(primary)
+    const routes = routeList.map(r => sameModel(r,current) && !r.reasoningEffort && current.reasoningEffort
+      ? {...r,reasoningEffort:current.reasoningEffort} : r)
+    const route = routes[0]
     const key = digest([account, task.conversationKey, task.conversation.kind, task.conversation.principal.id,
       task.workspace, role, [...allowed], route.provider, route.model, route.reasoningEffort])
     let fallback = false
@@ -154,24 +163,40 @@ export class ExpertRuntime {
       const run = { task, parent, api, allowed, signal, prompt, log, authorized, dirty: false }
       // Keep the summary, but retry the configured route instead of resuming a fallback child.
       const resume = previous?.rootId === parent.id && !previous.fallback ? previous.childId : undefined
-      const canFallback = code => role.fallback && model && !run.dirty && !signal.aborted && modelErrors.has(code)
       let result
-      try {
-        result = await this.execute(run, model, resume)
-      } catch (err) {
-        if (err.code === 'NOT_RESUMABLE' && resume && !run.accepted) result = await this.execute(run, model)
-        else if (!run.accepted && canFallback(err.code)) fallback = true
-        else throw err
+      let choice = await router.pick(routes)
+      while (choice) {
+        run.provider = choice.selection?.provider
+        fallback = choice.index > 0
+        const model = fallback && role.fallback === true ? undefined : !fallback && inherited
+          ? (role.reasoningEffort ? {reasoningEffort:role.reasoningEffort} : undefined) : choice.selection
+        const child = !fallback && resume || undefined
+        try {
+          try {
+            result = await this.execute(run, model, child)
+          } catch (err) {
+            if (err.code !== 'NOT_RESUMABLE' || !child || run.accepted) throw err
+            result = await this.execute(run, model)
+          }
+          if (result.stopReason !== 'error' || !run.failure) break
+        } catch (err) {
+          if (run.accepted || signal.aborted) throw err
+          run.failure = err
+        }
+        const reason = router.fail(choice.selection,run.failure)
+        if (!reason || run.dirty || signal.aborted || !authorized()) break
+        choice = await router.pick(routes,choice.index+1,reason)
       }
-      if (fallback || (result.stopReason === 'error' && canFallback(run.failure))) {
-        fallback = true
-        result = await this.execute(run)
-      }
+      if (!result || !choice) return log('blocked', '专家模型与备用模型不可用，已停止。', run.childId)
       if (signal.aborted || result.stopReason === 'aborted') return log('cancelled', '已停止。', run.childId)
       if (!authorized()) return log('blocked', '专家配置或授权已变更。')
       const summary = summaryOf(result)
       if (result.stopReason !== 'completed' || !summary) {
         return log('blocked', summary || '未收到有效完成回执，请核对执行情况。', run.childId)
+      }
+      if (fallback && choice.selection?.model) {
+        task._expertRouteNotices ??= new Set()
+        task._expertRouteNotices.add(notice(choice, '专家「' + role.name + '」的模型'))
       }
       return log('completed', summary, run.childId)
     } catch {
@@ -186,6 +211,7 @@ export class ExpertRuntime {
     signal.throwIfAborted()
     if (!run.authorized()) throw new Error('专家不可用')
     run.failure = undefined
+    run.accepted = false
     const childId = resume || randomUUID()
     if (this.children.has(childId)) throw new Error('专家仍在运行')
     run.childId = childId

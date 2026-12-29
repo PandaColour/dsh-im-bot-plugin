@@ -1,3 +1,5 @@
+import { isOwnerChat } from './prompt.js'
+import { candidates, continuation, notice, onModelFailure } from './model-routes.js'
 import { ownerEventGuide } from './events.js'
 import { randomUUID } from 'node:crypto'
 import { FINAL_ANSWER_SECTION } from './final-answer.js'
@@ -53,8 +55,7 @@ function lastCompletedBoundary(events) {
 
 /**
  * DSH 0.3 requires every new/resumed Agent to name a provider and model.
- * The IM bot has no per-conversation model UI, so it uses the profile's
- * default selection (the same one the Web/headless agents start from).
+ * Fall back to the profile default when there is no IM selection.
  */
 function defaultAgentOptions(ctx) {
   let selection
@@ -119,17 +120,36 @@ export class DshAgentRuntime {
     this.watchers = new Map()
     this.watcherTexts = new Map()
     this.disposers = []
+    this.routing = new Map()
+    if (models?.routes) this.disposers.push(...onModelFailure(ctx, info => {
+      const turn = this.active.get(info.agent?.id)
+      if (turn?.selection && info.provider === turn.selection.provider) {
+        turn.failure = { step:info.step, error:info.failure }
+      }
+    }))
     this.disposers.push(ctx.on('session/event', (session, event) => {
       this._onSessionEvent(session, event)
     }))
   }
 
-  backgroundOptions(channelId) {
-    return { selection: this.models?.current(channelId), profile: this.profile }
+  identity(channelId, conversation) {
+    if (!conversation) return
+    if (conversation.kind === 'group') return 'group'
+    const channel = this.hub?.channels.get(channelId)?.channel
+    return channel && isOwnerChat(channel, conversation) ? 'owner' : 'other'
+  }
+
+  backgroundOptions(channelId, conversation) {
+    return { selection: this.models?.current(channelId, this.identity(channelId,conversation)), profile: this.profile }
   }
 
   backgroundFor(channelId) {
-    return options => runHeadless({ ...options, ...this.backgroundOptions(channelId) })
+    return options => runHeadless({ ...options, ...this.workerOptions(channelId,options.conversation) })
+  }
+
+  workerOptions(channelId, conversation) {
+    return { ...this.backgroundOptions(channelId,conversation), router:this.models?.routes,
+      backups:this.models?.main?.fallback(channelId) || [] }
   }
 
   setupIm(agentCtx, id) {
@@ -210,7 +230,7 @@ export class DshAgentRuntime {
       if (conversation) this.bindings.set(childId, { ...conversation, workspace: cwd })
       const template = this.templates.get(sourceSessionId)?.template
       if (template) this.templates.set(childId, { template, text: template.render(childId) })
-      const selection = this.models?.current(conversation?.channelId)
+      const { selection } = this.backgroundOptions(conversation?.channelId, conversation)
       const agentPreset = recordedPreset(this.ctx, source) ?? await resolveDefaultPreset(this.ctx)
       const options = {
         // Required by DSH 0.3; DSH 0.4 also accepts the create mode.
@@ -252,44 +272,95 @@ export class DshAgentRuntime {
   }
 
   async start({ workspace, sessionId = '', text, fresh = false, conversation, template, task }) {
-    const selection = this.models?.current(conversation?.channelId)
+    const channel = conversation?.channelId
+    const primary = this.backgroundOptions(channel,conversation).selection
+    const backups = this.models?.main?.fallback(channel) || []
+    const routes = candidates(primary,backups)
+    const router = this.models?.routes
+    const choice = router && routes.length ? await router.pick(routes) : { selection:primary, index:0 }
+    const stopped = error => ({ sessionId, result:Promise.resolve({ok:false,noReplay:true,error}) })
+    if (task?.status === 'canceled') return stopped('任务已取消')
+    if (!choice) return stopped('主模型和备用模型均不可用')
+    const { selection } = choice
     const id = await this.ensureSession({ workspace, sessionId, fresh, conversation, selection, template })
+    const plan = { routes, choice, task, usedTools:false, cancelled:false }
+    if (task) task._modelPlan = { routes, choice, backups }
     if (this.experts && task) {
       this.experts.bind(task, id)
       this.experts.mount(this.handles.get(id).agent, task)
     }
-    return this._followup(id, text, selection)
+    return this._followup(id, text, selection, router ? plan : undefined)
   }
 
-  async _followup(sessionId, text, selection) {
+  async _followup(sessionId, text, selection, plan) {
     const agent = this.handles.get(sessionId)?.agent
     if (!agent) throw new Error(`agent session is not live: ${sessionId}`)
     const { promise: result, resolve } = Promise.withResolvers()
-    const turn = { resolve, texts: [], waiting: true }
+    const turn = { resolve, texts: [], waiting: true, selection, plan }
+    if (plan) this.routing.set(sessionId, plan)
     this.active.set(sessionId, turn)
     try {
       // turn/end fires before the DSH driver retires. A synchronous followup
       // at that boundary can stay in the inbox without a new driver.
       await agent.whenIdle?.()
       if (this.active.get(sessionId) === turn) {
-        turn.waiting = false
-        if (selection) agent.model.select(selection)
-        agent.followup(userMessage(text))
+        if (plan?.cancelled || plan?.task?.status === 'canceled') {
+          this.active.delete(sessionId)
+          resolve({ok:false,noReplay:true,error:'任务已取消'})
+        } else {
+          turn.waiting = false
+          if (selection) agent.model.select(selection)
+          agent.followup(userMessage(text))
+        }
       }
     } catch (error) {
       if (this.active.get(sessionId) === turn) this.active.delete(sessionId)
+      if (plan) this.routing.delete(sessionId)
       throw error
     }
     const followup = next => {
       // Render once per turn, so tool calls within it see a stable system prompt.
       const entry = this.templates.get(sessionId)
       if (entry) entry.text = entry.template.render(sessionId)
-      return this._followup(sessionId, next)
+      return this._followup(sessionId, next, plan?.choice.selection, plan)
     }
-    return { sessionId, result, followup, cancel: () => this.cancel(sessionId) }
+    const finished = plan ? result.then(value => this._settleRoute(sessionId,turn,value)).finally(() => {
+      if (this.routing.get(sessionId) === plan) this.routing.delete(sessionId)
+    }) : result
+    return { sessionId, result:finished, followup, cancel: () => this.cancel(sessionId) }
+  }
+
+  async _settleRoute(id, turn, result) {
+    const {plan, failure} = turn
+    if (result.ok) {
+      if (plan.choice.index > 0 && !plan.notified) {
+        plan.notified = true
+        return { ...result, routeNotice:notice(plan.choice) }
+      }
+      return result
+    }
+    // Wait for the failed turn to close. Do not change DSH's request retry loop or
+    // replay the user's input. A later tool failure must not look like a model failure.
+    const stopped = { ...result, noReplay:true }
+    if (!failure || plan.cancelled || failure.error?.code !== result.code) return stopped
+    const router = this.models.routes
+    const reason = router.fail(turn.selection, failure.error)
+    if (!reason) return stopped
+    if (plan.usedTools || failure.step !== 1 || plan.task?.experts) {
+      return { ...stopped, error:'模型请求中断，任务已经开始执行，未自动重放。' }
+    }
+    const choice = await router.pick(plan.routes,plan.choice.index+1,reason)
+    if (!choice) return { ...stopped, error:'主模型和备用模型均不可用。' }
+    if (plan.cancelled || plan.task?.status === 'canceled') return stopped
+    plan.choice = choice
+    if (plan.task) plan.task._modelPlan.choice = choice
+    const retry = await this._followup(id,continuation,choice.selection,plan)
+    return retry.result
   }
 
   async cancel(sessionId) {
+    const plan = this.routing.get(sessionId)
+    if (plan) plan.cancelled = true
     const handle = this.handles.get(sessionId)
     if (handle) handle.agent.cancel({ kind: 'user' })
     const active = this.active.get(sessionId)
@@ -319,6 +390,8 @@ export class DshAgentRuntime {
     this.handles.clear()
     this.bindings.clear()
     this.templates.clear()
+    for (const plan of this.routing.values()) plan.cancelled = true
+    this.routing.clear()
     this.active.clear()
     this.watchers.clear()
     this.watcherTexts.clear()
@@ -329,6 +402,8 @@ export class DshAgentRuntime {
     if (!id) return
     const active = this.active.get(id)
     if (active?.waiting) return
+    if (active?.plan && (event?.type === 'tool/result' ||
+        event?.data?.message?.content?.some?.(b=>b.type === 'tool-call'))) active.plan.usedTools = true
     if (event?.type === 'assistant/message') {
       const text = textOfMessage(event.data?.message)
       if (!text.trim()) return

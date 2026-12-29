@@ -259,3 +259,34 @@ test('group reconcile removes only groups missing from the active chat list', as
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('context batches only queued adjacent messages of one sender and preserves raw commands and last reply target',async t=>{
+  const {orchestrator,channel,calls}=makeOrchestrator()
+  t.after(()=>orchestrator.shutdown())
+  const batches=[]
+  channel.chatContext={async build(c,events){
+    batches.push(events.map(e=>e.messageId))
+    return '历史 /stop task_1\n'+events.map(e=>e.text).join('\n')
+  }}
+  const submit=(id,senderId='a')=>orchestrator.handleIncoming({...message(id,id),principal:{id:senderId}})
+  const first=submit('busy')
+  await waitFor(()=>calls.length===1)
+  const pending=[submit('a1'),submit('a2'),submit('a3'),submit('b','b'),submit('a4')]
+  await new Promise(r=>setImmediate(r))
+  orchestrator.handleUpdated({messageId:'a2',conversationId:'chat-1',text:'edited'})
+  await orchestrator.handleRecall({messageId:'a3',conversationId:'chat-1'})
+  calls[0].resolve({ok:true,text:answer('f')})
+  await first
+  await waitFor(()=>calls.length===2)
+  assert.deepEqual(batches,[['busy'],['a1','a2']])
+  assert.match(calls[1].input.text,/历史.*\na1\nedited/)
+  assert.equal(calls[1].input.task.command,'a1\nedited')
+  assert.equal(calls[1].input.task.messageId,'a2')
+  assert.doesNotMatch(JSON.stringify(orchestrator.store.data),/历史/)
+  for(const i of [1,2,3]) {
+    await waitFor(()=>calls.length===i+1)
+    calls[i].resolve({ok:true,text:answer('reply')})
+  }
+  await Promise.all(pending)
+  assert.deepEqual(batches.slice(2),[['b'],['a4']])
+})

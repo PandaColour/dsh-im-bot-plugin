@@ -161,17 +161,19 @@ export class ScheduleManager {
     if (!task) return
     const owner = isOwnerChat(bot.channel, conversation)
     let answer
-    let failure
+    let failure, routeNotice, noReplay
     try {
       const template = preparePrompt({ responseRoot: bot.workspaces?.root, workspace, conversation, channel: bot.channel, taskOnly: true })
       const result = await this.run({
         responseRoot: bot.workspaces?.root, conversationId: conversation.conversationId,
         systemPrompt: scheduledSystemPrompt(template),
-        channelId: conversation.channelId,
+        channelId: conversation.channelId, conversation,
         cwd: workspace,
         prompt: buildScheduledPrompt({ title: task.title, text: task.command, tool: task.tool, timing: { type: task.type } }),
         permissionMode: owner ? 'danger-full-access' : 'workspace-write',
       })
+      routeNotice = result.routeNotice
+      noReplay = result.noReplay
       if (!result.ok) throw new Error(result.error || 'DSH 执行失败')
       answer = parseFinalAnswer(result.text).answer
       if (!answer) throw new Error('无法解析 DSH 的 final_answer')
@@ -185,13 +187,14 @@ export class ScheduleManager {
         const index = tasks.findIndex(item => item.id === id)
         if (index < 0) return
         if (!failure) tasks.splice(index, 1)
-        else if (task.fire_count >= MAX_ONCE_ATTEMPTS) tasks[index].enabled = false
+        else if (noReplay || task.fire_count >= MAX_ONCE_ATTEMPTS) tasks[index].enabled = false
         return true
       })
     }
     if (bot.channel.running === false || !this.hub.store.getConversation(binding)) return
+    if (routeNotice) await bot.send(conversation,{text:routeNotice}).catch(()=>{})
     if (failure) {
-      const retry = task.type !== 'once' ? '' : task.fire_count < MAX_ONCE_ATTEMPTS ? '，下一轮重试' : '，已停用'
+      const retry = task.type !== 'once' ? '' : !noReplay && task.fire_count < MAX_ONCE_ATTEMPTS ? '，下一轮重试' : '，已停用'
       await bot.send(conversation, { text: `定时任务失败${retry}：${failure.message}` })
     } else if (answer.action) {
       await bot.send(conversation, answerPayload(answer))

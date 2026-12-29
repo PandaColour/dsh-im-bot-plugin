@@ -1,4 +1,5 @@
 import { ExpertConflict, modelKey, readTools } from './experts.js'
+import { describeModel, publicModel } from './model-routes.js'
 import { readSkill, validId } from './expert-files.js'
 
 const platforms = ['lark','wecom','dingtalk','qq']
@@ -43,7 +44,8 @@ function describe(id, role) {
     id, name:role.name, description:role.description, enabled:role.enabled !== false,
     instructions:role.instructions || '', useSkill:Boolean(role.skill),
     owner:access.owner !== false, users:access.users || [], groups:access.groups || [],
-    tools:role.tools ?? readTools, keywords:role.keywords || [], fallback:Boolean(role.fallback),
+    tools:role.tools ?? readTools, keywords:role.keywords || [],
+    fallback:Array.isArray(role.fallback) ? role.fallback.map(describeModel) : role.fallback ?? 'inherit',
     model:model === 'inherit' ? model : modelKey(model), modelName:model.model || '',
     reasoningEffort:model.reasoningEffort ?? role.reasoningEffort ?? '',
   }
@@ -62,10 +64,7 @@ async function readAdmin(hub, registry, params) {
   try {
     const catalog = await registry.models.catalog()
     web = catalog.web
-    models = catalog.models.map(m => ({
-      key:modelKey(m), name:m.name || m.model, source:m.source, model:m.model,
-      defaultEffort:m.defaultEffort, efforts:m.efforts || [],
-    }))
+    models = catalog.models.map(publicModel)
   } catch { modelError = '模型目录暂不可用，仍可编辑其他设置' }
   if (registry.account !== account || bound(hub,channel.id) !== registry) throw new ExpertConflict()
   const { version, entries } = registry.snapshot()
@@ -73,6 +72,9 @@ async function readAdmin(hub, registry, params) {
   const target = params.has('thread') ? resolveTarget(hub,channel,params.get('thread')) : undefined
   return {
     configured:true, version, experts:Object.entries(entries).map(([id,role]) => describe(id,role)),
+    primary:Object.fromEntries(['owner','other','group'].map(kind=>[kind,
+      describeModel(registry.models.current(channel.id,kind) ?? web)])),
+    fallback:(registry.models.main?.fallback(channel.id) || []).map(describeModel),
     models, modelError, currentModel:main ? modelKey(main) : '', currentEffort:main?.reasoningEffort || '',
     targets:hub.history.expertTargets(channel), target,
   }

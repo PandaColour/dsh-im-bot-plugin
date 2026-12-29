@@ -31,6 +31,7 @@ export function apply(ctx, config = {}) {
   let managed = managedLarkHome(root, settings)
   const channel = new LarkChannel({
     id: 'lark',
+    contextRoot: root,
     larkCli: settings.larkCli,
     larkCliHome: managed.home,
     profile: managed.profile,
@@ -158,6 +159,8 @@ export function apply(ctx, config = {}) {
   }
   ctx.inject(['webServer'], webCtx => {
     webCtx.effect(() => registerAdminRoutes(webCtx.webServer, admin))
+    webCtx.effect(() => channel.chatContext.register(webCtx.webServer,
+      () => orchestrator.history?.expertTargets(channel) || []))
   })
   ctx.effect(() => async () => {
     await channel.stop()

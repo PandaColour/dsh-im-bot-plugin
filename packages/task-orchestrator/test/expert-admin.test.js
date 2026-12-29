@@ -151,3 +151,21 @@ test('Web management rejects missing versions, bad channels, malformed writes, s
   assert.equal((await request(undefined,{...base,version:initial.version})).ok,false)
   assert.equal(fs.existsSync(registry.file),false)
 })
+
+test('expert fallback lists can override, disable, or inherit without changing the main policy',async t=>{
+  const {request,save,registry}=setup(t)
+  const {models}=await request()
+  const backup={model:models[1].key,reasoningEffort:'max'}
+  assert.equal((await save({...base,fallback:[backup]})).ok,true)
+  assert.deepEqual((await request()).experts[0].fallback,[backup])
+  assert.deepEqual(registry.read().audit.fallback,[{provider:'p2',model:'m',reasoningEffort:'max'}])
+  const edit={action:'save',create:false,id:'audit'}
+  for(const fallback of [[backup,backup],[{...backup,reasoningEffort:'zzz'}],[{model:'inherit'}],['bad']]){
+    assert.equal((await save({...edit,fallback})).ok,false)
+  }
+  assert.equal((await save({...edit,fallback:[]})).ok,true)
+  assert.deepEqual((await request()).experts[0].fallback,[])
+  assert.equal((await save({...edit,fallback:'inherit'})).ok,true)
+  assert.equal(registry.read().audit.fallback,undefined)
+  assert.equal((await request()).experts[0].fallback,'inherit')
+})

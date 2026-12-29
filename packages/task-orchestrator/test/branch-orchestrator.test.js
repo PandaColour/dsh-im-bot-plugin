@@ -261,3 +261,142 @@ test('restart retires orphan branches once for the matching bot, never live or f
   assert.equal(store.getTask('dead').status, 'interrupted')
   assert.equal(store.getTask('live').status, 'background')
 })
+
+function handoffFixture(t, binding = {}) {
+  const store = new MemoryStore()
+  const key = 'test:chat'
+  store.setConversation(key, {key, ...binding})
+  const calls = [], sources = []
+  let now = 100_000
+  const bot = new TaskOrchestrator({
+    store, clock: () => now,
+    channel: {id:'test', async send() {}},
+    workspaces: {ensure: async () => '/tmp'},
+    runtime: {
+      async start({sessionId}) {
+        const call = {...deferred(), sessionId: sessionId || 'live-' + calls.length}
+        calls.push(call)
+        return {sessionId:call.sessionId, result:call.promise}
+      },
+      hasCompletedTurn: () => true,
+    },
+    branch: {available:true, async fork({sourceSessionId}) { sources.push(sourceSessionId); return 'child' }},
+  })
+  t.after(()=>bot.shutdown())
+  const send = messageId => bot.handleIncoming({channelId:'test',conversationId:'chat',messageId,senderId:'u',text:'task'})
+  const done = i => calls[i].resolve({ok:true,text:'{"action":true,"reply_text":"done"}'})
+  return {bot, calls, send, sources, done, binding:()=>store.getConversation(key), at:ms=>{now=ms}}
+}
+
+test('branch handoff replaces stale fork metadata and records activity before releasing the lane', async t=>{
+  const {bot, calls, send, sources, done, binding, at}=handoffFixture(t,{
+    sessionId:'expired',templateHash:'outdated',lastActiveMs:1,forkMode:'new_session',
+  })
+  const pending=send('first')
+  await waitFor(()=>calls.length===1)
+  at(400_000)
+  const source=calls[0].sessionId
+  assert.notEqual(source,'expired')
+  await bot.forkForSession(source,{trigger:'timeout'})
+  const task=await pending
+  const child=binding()
+  assert.deepEqual(sources,[source])
+  assert.equal(child.sessionId,'child')
+  assert.equal(child.lastActiveMs,400_000)
+  assert.equal(child.forkedFrom,source)
+  assert.equal(child.forkMode,undefined)
+  assert.notEqual(child.templateHash,'outdated')
+  const next=send('next')
+  await waitFor(()=>calls.length===2)
+  assert.equal(calls[1].sessionId,'child')
+  at(500_000)
+  done(1)
+  await next
+  const active=binding()
+  assert.equal(active.lastActiveMs,500_000)
+  at(900_000)
+  done(0)
+  await waitFor(()=>task.status==='done')
+  assert.deepEqual(binding(),active)
+})
+
+test('a timeout during session replacement can fork only the new runtime ID', async t=>{
+  const {bot, calls, send, sources, done, binding}=handoffFixture(t,{sessionId:'old'})
+  const start=bot.runtime.start
+  const replacement=deferred()
+  bot.runtime.start=async input=>{
+    const next=await start(input)
+    if (input.fresh) await replacement.promise
+    return next
+  }
+  const pending=send('retry')
+  await waitFor(()=>calls.length===1)
+  const task=bot.taskForSession('old')
+  calls[0].resolve({ok:false,error:'start failed'})
+  await waitFor(()=>calls.length===2)
+  const timeout=bot._forkTask(task,{trigger:'timeout'})
+  await new Promise(r=>setImmediate(r))
+  replacement.resolve()
+  await timeout
+  await pending
+  done(1)
+  await waitFor(()=>task.status==='done')
+  assert.deepEqual(sources,['live-1'])
+  assert.equal(binding().sessionId,'child')
+  assert.equal(binding().forkedFrom,'live-1')
+})
+
+test('handoff with no completed turn updates activity only for fresh sessions, preserving resumed history',async t=>{
+  for(const resumed of [false,true]) {
+    const {bot, calls, send, done, binding, at}=handoffFixture(t,{sessionId:resumed?'existing':'',lastActiveMs:1})
+    bot.runtime.hasCompletedTurn=()=>false
+    const pending=send('first')
+    await waitFor(()=>calls.length===1)
+    at(400_000)
+    const result=await bot.forkForSession(calls[0].sessionId)
+    const state=binding()
+    done(0)
+    const task=await pending
+    await waitFor(()=>task.status==='done')
+    assert.equal(result.activated,!resumed)
+    assert.equal(state.sessionId,resumed?'existing':'')
+    assert.equal(state.lastActiveMs,resumed?1:400_000)
+    if (!resumed) assert.equal(state.forkMode,'new_session')
+  }
+})
+
+test('a handoff already copying the source prevents a late failure from replacing its child', async t=>{
+  const {bot, calls, send, binding}=handoffFixture(t,{sessionId:'A'})
+  const copying=deferred()
+  const forked=deferred()
+  bot.branch.fork=async()=>{copying.resolve();return forked.promise}
+  const pending=send('race')
+  await waitFor(()=>calls.length===1)
+  const fork=bot.forkForSession('A')
+  await copying.promise
+  calls[0].resolve({ok:false,error:'late failure'})
+  await new Promise(r=>setImmediate(r))
+  forked.resolve('B')
+  await fork
+  const task=await pending
+  assert.equal(calls.length,1)
+  await waitFor(()=>task.status==='failed')
+  assert.equal(binding().sessionId,'B')
+  assert.equal(binding().forkedFrom,'A')
+})
+
+test('a failed copy of a new session hands off, but a resumed conversation stays in front',async t=>{
+  for(const resumed of [true,false]) {
+    const {bot, calls, send, done, binding}=handoffFixture(t,{sessionId:resumed?'existing':''})
+    bot.branch.fork=async()=>{throw new Error('no persisted boundary')}
+    const pending=send('fail')
+    await waitFor(()=>calls.length===1)
+    const result=await bot.forkForSession(calls[0].sessionId)
+    done(0)
+    const task=await pending
+    await waitFor(()=>task.status==='done')
+    assert.equal(result.activated,!resumed)
+    assert.equal(binding().sessionId,resumed?'existing':'')
+    assert.equal(binding().forkMode,resumed?undefined:'new_session')
+  }
+})

@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
     .im-body .line strong{display:block;font-weight:550;margin-bottom:2px}
     .im-body .picker{padding:9px 12px;max-width:100%;font-size:14px;background:var(--dsw-alias-bg-base,transparent)}
     .im-body .picker>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .im-body .grid{display:grid;grid-template-columns:minmax(134px,1fr) 88px minmax(0,1.5fr) 232px;align-items:center;gap:10px;min-height:78px;border-bottom:1px solid var(--ib-line)}
+    .im-body .grid{display:grid;grid-template-columns:minmax(134px,1fr) 88px minmax(0,1.5fr) 298px;align-items:center;gap:10px;min-height:78px;border-bottom:1px solid var(--ib-line)}
     .im-body .head{min-height:42px;margin-top:11px}
     .im-body .grid>:last-child{justify-self:end}
     .im-body .grid .picker{justify-self:start;border:0;padding:7px 0;font-size:13px}
@@ -121,6 +121,22 @@ window.__ModuleLoader__.load({
     .im-body .expert-form h2{margin:4px 0 15px;padding-top:18px;border-top:1px solid var(--ib-line)}
     .im-body .expert-form .field{min-width:0;margin-bottom:14px}
     .im-body .expert-form textarea{line-height:1.55}
+    .im-body .context-number{display:flex;align-items:center;gap:8px;white-space:nowrap}
+    .im-body .context-number input{width:78px;font-size:14px}
+    .im-body .context-add{display:flex;gap:10px}
+    .im-body .context-add input{min-width:0;flex:1;font-size:14px}
+    .im-body .main-form{max-width:840px}
+    .im-body .main-form .controls small{flex:1}
+    .im-body .main-kind{display:grid;grid-template-columns:minmax(150px,1fr) minmax(0,3fr);align-items:center;gap:18px;margin:22px 0}
+    .im-body .main-kind small{display:block;font-weight:400;margin-top:5px;line-height:1.55}
+    .im-body .main-kind .expert-pair,.im-body .backup .expert-pair{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:12px}
+    .im-body :is(.main-kind,.backup) .field{margin:0}
+    .im-body .backups{margin:15px 0}
+    .im-body .backup{padding:12px 16px 16px;background:var(--ib-bg);border-radius:12px;margin:10px 0}
+    .im-body .backup .title{margin-bottom:6px}
+    .im-body .backup strong{cursor:grab;font-size:13px}
+    @container(max-width:700px){.im-body .main-kind{grid-template-columns:1fr;gap:10px}}
+    @container(max-width:500px){.im-body .main-kind .expert-pair,.im-body .backup .expert-pair{grid-template-columns:minmax(0,1fr)}}
     .im-body .expert-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
     .im-body .choices{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 14px}
     .im-body .choice{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;overflow-wrap:anywhere}
@@ -234,9 +250,80 @@ window.__ModuleLoader__.load({
           h('div',{className:'controls'},button('取消',close,{disabled:saving}),button(saving?'保存中…':'保存',submit,{className:'primary',disabled:saving||(!follow&&!model)}))))
     }
 
+    function LarkContextPage({back}) {
+      const [data,load] = useState(null)
+      const [draft,set] = useState(null)
+      const [busy,wait] = useState(false)
+      const [error,fail] = useState('')
+      const [saved,success] = useState(false)
+      const [query,search] = useState('')
+      const url = 'lark/context'
+      const changed = draft && (draft.count!==data.count || JSON.stringify(draft.overrides)!==JSON.stringify(data.overrides))
+      const leave = () => !changed || window.confirm('放弃尚未保存的群聊上下文设置？')
+      function update(patch) { set(old=>({...old,...patch}));success(false);fail('') }
+      async function request(body) {
+        wait(true);fail('');success(false)
+        try {
+          const result=await api(url,body)
+          load(result);set(result);search('');success(!!body)
+        } catch(e) { fail(e.message) }
+        finally {wait(false)}
+      }
+      useEffect(()=>{request()},[])
+      const id = query.trim()
+      function add() {
+        if(!/^oc_[a-zA-Z0-9_-]{1,160}$/.test(id)) return fail('请选择群聊，或填写以 oc_ 开头的群 ID。')
+        if(data.privateGroups.includes(id)) return fail('该群为私聊式群，不自动补充历史。')
+        if(Object.hasOwn(draft.overrides,id)) return fail('该群已有单独设置，请在下方修改。')
+        update({overrides:{[id]:draft.count,...draft.overrides}})
+        search('')
+      }
+      function submit(e) {
+        e.preventDefault()
+        if (!changed || busy) return
+        const overrides=Object.fromEntries(Object.entries(draft.overrides).map(([k,v])=>[k,Number(v)]))
+        return request({version:data.version,count:Number(draft.count),overrides})
+      }
+      const number=(name,value,change,label)=>h('label',{className:'context-number'},
+        h('input',{name,type:'number',min:0,max:50,step:1,required:true,value,'aria-label':label,onChange:e=>change(e.target.value)}),' 条')
+      return h(React.Fragment,null,
+        button('‹ 返回机器人管理',()=>{if(leave())back()},{className:'plain muted back',disabled:busy}),
+        h('div',{className:'title'},h('h1',null,'飞书 · 群聊上下文'),
+          button('刷新',()=>{if(leave())request()},{className:'plain muted',disabled:busy})),
+        !draft ? h('div',{className:'empty'},error||'读取中…') :
+        h('form',{className:'form expert-form main-form',onSubmit:submit},
+          h('fieldset',{disabled:busy},
+            h('p',{className:'muted'},'普通群里只发「@机器人」且没有引用时，自动附上该消息之前的群聊记录。私聊和私聊式群不自动补充。'),
+            h('div',{className:'line'},
+              h('div',null,h('strong',null,'默认补充条数'),h('small',null,'可填 0 到 50。设为 0 仅关闭自动补充，仍可读取引用和按需查询。')),
+              number('mentionContextCount',draft.count,count=>update({count}),'默认补充条数')),
+            h('h2',null,'单群设置'),
+            h('div',{className:'context-add'},
+              h('input',{name:'chatId',list:'lark-groups',value:query,placeholder:'选择已有群聊或粘贴群 ID（oc_…）',
+                'aria-label':'群聊 ID',onChange:e=>search(e.target.value),onKeyDown:e=>{if(e.key==='Enter'){e.preventDefault();add()}}}),
+              h('datalist',{id:'lark-groups'},data.groups.filter(g=>!data.privateGroups.includes(g.id)&&!Object.hasOwn(draft.overrides,g.id))
+                .map(g=>h('option',{key:g.id,value:g.id,label:g.name||g.id}))),
+              button('添加群聊',add,{disabled:!id})),
+            !Object.keys(draft.overrides).length && h('p',{className:'muted notice'},'所有普通群均跟随默认条数。'),
+            Object.entries(draft.overrides).map(([chat,value])=>{
+              const name=data.groups.find(g=>g.id===chat)?.name
+              return h('div',{className:'expert-row',key:chat},
+                h('div',{className:'expert-info'},h('strong',null,name||chat),name&&h('p',{className:'muted'},chat),
+                  data.privateGroups.includes(chat)&&h('small',null,'私聊式群，当前不生效')),
+                number('context-'+chat,value,count=>update({overrides:{...draft.overrides,[chat]:count}}),(name||chat)+' 补充条数'),
+                button('恢复默认',()=>{const next={...draft.overrides};delete next[chat];update({overrides:next})},{className:'plain'}))
+            })),
+          h('div',{className:'controls'},
+            error ? h('p',{className:'error',role:'alert'},error) :
+              h('small',{role:'status'},saved?'已保存，下一条消息生效。':'与 Owner 私聊共用设置。'),
+            button('取消',()=>{if(leave())back()},{disabled:busy}),
+            h('button',{type:'submit',className:'primary',disabled:busy||!changed},busy?'处理中…':'保存'))))
+    }
+
     function BotForm({channel,state,refresh,back}) {
       const [id,title] = channel
       const [fields,setFields] = useState([])
+      const [context,openContext] = useState(false)
       const [config,set] = useState({})
       const [saving,busy] = useState(false)
       const [error,fail] = useState('')
@@ -275,11 +362,14 @@ window.__ModuleLoader__.load({
           h('input',{...props,type,autoComplete:type==='password'?'new-password':'off',
             placeholder:type==='password'?'首次配置时填写，留空保留已保存的凭据':''}))
       }
+      if (context) return h(LarkContextPage,{back:()=>openContext(false)})
       const advanced = f=>['responseRoot','larkCli','apiBase','tokenUrl','host','port','path'].includes(f.key)
       return h(React.Fragment,null,
         button('‹  返回机器人列表',back,{className:'plain muted back',disabled:saving}),
         h('div',{className:'title'},h('h1',null,title+' 机器人'),
-          button(state?.enabled?'关闭机器人':'启动机器人',()=>perform(state?.enabled?'stop':'start'),{disabled:saving||!state})),
+          h('div',{className:'actions'},
+            id==='lark'&&button('群聊上下文',()=>openContext(true),{disabled:saving}),
+            button(state?.enabled?'关闭机器人':'启动机器人',()=>perform(state?.enabled?'stop':'start'),{disabled:saving||!state}))),
         h('form',{className:'form',onSubmit:e=>{e.preventDefault();perform('config')}},
           fields.filter(f=>!advanced(f)).map(field),
           fields.some(advanced)&&h('details',null,h('summary',null,'高级设置'),fields.filter(advanced).map(field)),
@@ -300,8 +390,13 @@ window.__ModuleLoader__.load({
       h('input',{type:'checkbox',checked,onChange:e=>onChange(e.target.checked)}),text)
     function expertModel(data,expert) {
       const inherit = expert.model==='inherit'
-      const model = data.models.find(m=>m.key===(inherit?data.currentModel:expert.model))
-      const effort = expert.reasoningEffort || (inherit && data.currentEffort) || model?.defaultEffort
+      if (inherit && mixedMain(data)) return expert.reasoningEffort ? '跟随主模型 · '+expert.reasoningEffort : '模型和思考强度跟随会话'
+      const main = data.primary?.owner || {model:data.currentModel,reasoningEffort:data.currentEffort}
+      const model = data.models.find(m=>m.key===(inherit?main.model:expert.model))
+      if (!expert.reasoningEffort && mixedMain(data) && model && Object.values(data.primary).some(r=>r.model===expert.model)) {
+        return model.name+' · 按会话或模型默认强度'
+      }
+      const effort = expert.reasoningEffort || ((inherit||(!mixedMain(data)&&expert.model===main.model)) && main.reasoningEffort) || model?.defaultEffort
       const name = inherit ? '跟随主模型'+(model?'（'+model.name+'）':'') : model?.name || expert.modelName || '模型不可用'
       return name+' · '+(model?.efforts.find(e=>e.id===effort)?.name || effort || (inherit?'跟随主模型强度':'模型默认强度'))
     }
@@ -422,37 +517,149 @@ window.__ModuleLoader__.load({
           ()=>change(toggleId(values,id)),{key:id,title:id,'aria-label':'移除'+label+' '+id}))))
     }
 
-    function ExpertModels({data,draft,update}) {
+    const identityNames = {owner:'Owner 私聊',other:'其他用户私聊',group:'群聊'}
+    const modelName = (models,m) => models.some(n=>n!==m&&n.name===m.name)&&m.source ? m.name+' · '+m.source : m.name
+    const mixedMain = data => new Set(Object.values(data.primary||{}).map(r=>JSON.stringify(r))).size>1
+
+    function RouteFields({data,row,update,prefix='',inheritLabel,exclude=[],expert=false}) {
       const {models,currentModel,currentEffort} = data
-      const inherited = draft.model==='inherit'
-      const main = models.find(m=>m.key===currentModel)
-      const selected = inherited ? main : models.find(m=>m.key===draft.model)
-      const efforts = selected?.efforts || []
-      const supported = efforts.some(e=>e.id===draft.reasoningEffort)
-      const unavailable = draft.reasoningEffort && !supported
-      const active = (inherited && currentEffort) || selected?.defaultEffort
-      const defaultName = efforts.find(e=>e.id===active)?.name || active
-      const change = model => {
-        const next = model==='inherit'?main:models.find(m=>m.key===model)
-        update({model,reasoningEffort:next?.efforts.some(e=>e.id===draft.reasoningEffort)?draft.reasoningEffort:''})
+      const inherited = row.model==='inherit'
+      const mixed = expert && mixedMain(data)
+      const main = expert && data.primary ? data.primary.owner : {model:currentModel,reasoningEffort:currentEffort}
+      const options = key => {
+        if(key==='inherit' && mixed){
+          const available = Object.values(data.primary).flatMap(r=>models.find(m=>m.key===r.model)?.efforts||[])
+          return [...new Map(available.map(e=>[e.id,e])).values()]
+        }
+        return models.find(m=>m.key===(key==='inherit'?main.model:key))?.efforts || []
       }
+      const selected = models.find(m=>m.key===(inherited?main.model:row.model))
+      const efforts = options(row.model)
+      const unavailable = row.reasoningEffort && !efforts.some(e=>e.id===row.reasoningEffort)
+      const partialMatch = mixed && !inherited && Object.values(data.primary).some(r=>r.model===row.model)
+      const sameAsMain = expert && !mixed && row.model===main.model
+      const active = (inherited || sameAsMain) && main.reasoningEffort || selected?.defaultEffort
+      const defaultName = inherited && mixed ? '' : efforts.find(e=>e.id===active)?.name || active
+      const change = model => update({model,reasoningEffort:options(model).some(e=>e.id===row.reasoningEffort)?row.reasoningEffort:''})
+      return h('div',{className:'expert-pair'},
+        h('label',{className:'field'},'模型',
+          h('select',{name:prefix+'model',value:row.model,required:true,onChange:e=>change(e.target.value)},
+            inheritLabel ? h('option',{value:'inherit'},inheritLabel+(!mixed&&main.model?' · '+(models.find(m=>m.key===main.model)?.name||'暂不可用'):''))
+              : h('option',{value:'',disabled:true},'请选择备用模型'),
+            !inherited && row.model && !selected && h('option',{value:row.model,disabled:true},(row.modelName||'原模型')+'（不可用）'),
+            models.map(m=>h('option',{value:m.key,key:m.key,disabled:exclude.includes(m.key)},modelName(models,m))))),
+        h('label',{className:'field'},'思考强度',
+          h('select',{name:prefix+'reasoningEffort',disabled:!efforts.length&&!unavailable,
+            value:row.reasoningEffort,onChange:e=>update({model:row.model,reasoningEffort:e.target.value})},
+            h('option',{value:''},partialMatch?'按会话或模型默认强度':(inherited?inheritLabel:sameAsMain?'跟随主模型':'模型默认')+(defaultName?' · '+defaultName:'')),
+            unavailable && h('option',{value:row.reasoningEffort,disabled:true},row.reasoningEffort+'（原设置，暂不可用）'),
+            efforts.map(e=>h('option',{value:e.id,key:e.id},e.name)))))
+    }
+
+    function BackupList({data,rows,change}) {
+      const drag = React.useRef(null)
+      function move(from,to) {
+        if(from===null||from===to||from<0||from>=rows.length||to<0||to>=rows.length) return
+        const next=[...rows]
+        next.splice(to,0,...next.splice(from,1))
+        change(next)
+      }
+      return h('div',{className:'backups'},
+        rows.map((row,index)=>h('div',{className:'backup',key:index,
+          onDragOver:e=>{if(drag.current!==null)e.preventDefault()},
+          onDrop:e=>{e.preventDefault();move(drag.current,index);drag.current=null}},
+          h('div',{className:'title'},
+            h('strong',{draggable:true,title:'拖动排序',onDragStart:e=>{
+              drag.current=index;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(index))
+            },onDragEnd:()=>{drag.current=null}},'⠿ 备用 '+(index+1)),
+            h('div',{className:'actions'},
+              button('上移',()=>move(index,index-1),{className:'plain',disabled:!index}),
+              button('下移',()=>move(index,index+1),{className:'plain',disabled:index===rows.length-1}),
+              button('移除',()=>change(rows.filter((_,i)=>i!==index)),{className:'plain'}))),
+          h(RouteFields,{data,row,prefix:'backup-'+index+'-',
+            exclude:rows.filter((_,i)=>i!==index).map(r=>r.model),
+            update:next=>change(rows.map((r,i)=>i===index?next:r))}))),
+        button('添加备用模型',()=>change([...rows,{model:'',reasoningEffort:''}]),{
+          disabled:rows.some(r=>!r.model)||!data.models.some(m=>!rows.some(r=>r.model===m.key))}),
+        h('p',{className:'muted notice'},'按顺序尝试，自动跳过与首选重复的模型。切换提供商后，原会话上下文也会发送给备用模型。'))
+    }
+
+    function MainPage({channel:[id,title],back}) {
+      const [data,load] = useState(null)
+      const [draft,set] = useState(null)
+      const [error,fail] = useState('')
+      const [busy,wait] = useState(false)
+      const [saved,success] = useState(false)
+      const url = 'main-agent?channel='+encodeURIComponent(id)
+      const fields = [...Object.keys(identityNames),'fallback']
+      const changes = draft ? Object.fromEntries(fields.filter(k=>JSON.stringify(draft[k])!==JSON.stringify(data[k])).map(k=>[k,draft[k]])) : {}
+      const changed = !!Object.keys(changes).length
+      const leave = () => !changed || window.confirm('放弃尚未保存的主 Agent 设置？')
+      function update(patch) { set(old=>({...old,...patch}));success(false) }
+      async function refresh() {
+        wait(true);fail('');success(false)
+        try {
+          const result=await api(url)
+          load(result);set(result)
+        } catch(e) {fail(e.message)}
+        finally {wait(false)}
+      }
+      useEffect(()=>{refresh()},[id])
+      async function submit(event) {
+        event.preventDefault()
+        if(!changed||busy)return
+        wait(true);fail('')
+        try {
+          const {version}=await api(url,{version:data.version,...changes})
+          const next={...draft,version}
+          load(next);set(next);success(true)
+        } catch(e) {fail(e.message)}
+        finally {wait(false)}
+      }
+      return h(React.Fragment,null,
+        button('‹ 返回机器人列表',()=>{if(leave())back()},{className:'plain muted',disabled:busy}),
+        h('div',{className:'title'},h('h1',null,title+' · 主 Agent'),
+          button('刷新',()=>{if(leave())refresh()},{className:'plain muted',disabled:busy})),
+        !draft ? h('div',{className:'empty'},error||'读取中…') :
+        h('form',{className:'form expert-form main-form',onSubmit:submit},
+          h('fieldset',{disabled:busy},
+            h('p',{className:'muted'},'按会话类型选择模型和思考强度。定时任务和耗时归类跟随所属会话。'),
+            Object.entries(identityNames).map(([key,label])=>h('div',{className:'main-kind',key},
+              h('strong',null,label,key==='group'&&h('small',null,'含免 @ 群及 Owner 在群里的消息')),
+              h(RouteFields,{data,row:draft[key],prefix:key+'-',inheritLabel:'跟随机器人',update:row=>update({[key]:row})}))),
+            h('h2',null,'备用模型'),
+            h('p',{className:'muted'},'三类会话和选择继承的专家共用此列表。留空就不自动切换。'),
+            h(BackupList,{data,rows:draft.fallback,change:fallback=>update({fallback})})),
+          h('div',{className:'controls'},
+            error ? h('p',{className:'error',role:'alert'},error) :
+              h('small',{role:'status'},saved?'已保存，从下一条消息开始生效。':'当前任务不受更改影响。'),
+            button('取消',()=>{if(leave())back()},{disabled:busy}),
+            h('button',{type:'submit',className:'primary',disabled:busy||!changed},busy?'处理中…':'保存'))))
+    }
+
+    function ExpertModels({data,draft,update}) {
+      const fallback=draft.fallback
+      const mode = fallback===true ? 'parent' : fallback==='inherit' ? 'inherit' : fallback?.length ? 'custom' : 'off'
+      const custom=mode==='custom'
+      const change = rows => update({fallback:rows})
+      const initial = draft.previousBackups || (data.fallback?.length ? data.fallback : [{model:'',reasoningEffort:''}])
+      const switchTo = value => update({
+        fallback:value==='inherit'?'inherit':value==='parent'?true:value==='custom'?initial:[],
+        previousBackups:custom?fallback:draft.previousBackups,
+      })
       return h(React.Fragment,null,
         h('h2',null,'模型与思考强度'),
         data.modelError && h('p',{className:'error',role:'alert'},data.modelError),
-        h('div',{className:'expert-pair'},
-          h('label',{className:'field'},'模型',
-            h('select',{name:'model',value:draft.model,onChange:e=>change(e.target.value)},
-              h('option',{value:'inherit'},'跟随主模型'+(main?' · '+main.name:'')),
-              !inherited && !selected && h('option',{value:draft.model,disabled:true},(draft.modelName||'原模型')+'（不可用）'),
-              models.map(m=>h('option',{value:m.key,key:m.key},models.some(n=>n!==m&&n.name===m.name)&&m.source?m.name+' · '+m.source:m.name)))),
-          h('label',{className:'field'},'思考强度',
-            h('select',{name:'reasoningEffort',disabled:!efforts.length&&!unavailable,
-              value:draft.reasoningEffort,onChange:e=>update({reasoningEffort:e.target.value})},
-              h('option',{value:''},(inherited?'跟随主模型':'模型默认')+(defaultName?' · '+defaultName:'')),
-              unavailable && h('option',{value:draft.reasoningEffort,disabled:true},draft.reasoningEffort+'（原设置，暂不可用）'),
-              efforts.map(e=>h('option',{value:e.id,key:e.id},e.name))))),
-        (!inherited || draft.reasoningEffort) && h('div',{className:'choices'},choice('指定模型或思考强度失败且未执行写操作时，回退到主模型一次',
-          draft.fallback,fallback=>update({fallback}))))
+        h(RouteFields,{data,row:draft,update,expert:true,inheritLabel:'跟随主模型'}),
+        mixedMain(data)&&h('p',{className:'muted notice'},'各类会话设置不同。未指定强度时，同一模型跟随主会话，跨模型使用模型默认强度。'),
+        h('label',{className:'field'},'备用模型',
+          h('select',{name:'fallbackMode',value:mode,onChange:e=>switchTo(e.target.value)},
+            h('option',{value:'inherit'},'继承主 Agent 备用列表（'+(data.fallback?.length||0)+'）'),
+            h('option',{value:'custom'},'自定义备用列表'),
+            h('option',{value:'off'},'禁用自动回退'),
+            h('option',{value:'parent'},'仅回退到主模型一次'))),
+        custom && h(BackupList,{data,rows:fallback,change}),
+        mode==='inherit' && data.fallback?.length>0 && h('small',null,data.fallback.map(r=>data.models.find(m=>m.key===r.model)?.name||'不可用').join(' → ')))
     }
 
     function ExpertEditor({channel,store,expert,copy,cancel}) {
@@ -463,7 +670,7 @@ window.__ModuleLoader__.load({
       const [pending,type] = useState({users:'',groups:''})
       const customTools = expert?.tools.filter(t=>!knownTools.includes(t)).join(', ')||''
       const [draft,set] = useState(()=>({
-        id:'',name:'',description:'',instructions:'',enabled:true,tools:readTools,keywords:[],fallback:false,
+        id:'',name:'',description:'',instructions:'',enabled:true,tools:readTools,keywords:[],fallback:'inherit',
         model:'inherit',reasoningEffort:'',useSkill:false,...expert,
         ...(create?{id:'',owner:true,users:[],groups:[]}:{}),
         ...(copy?{name:expert.name+' 副本'}:{}),
@@ -486,7 +693,7 @@ window.__ModuleLoader__.load({
       function submit(event) {
         event.preventDefault()
         const {id,name,description,instructions,enabled,owner,users,groups,fallback,model,reasoningEffort,useSkill} = draft
-        const body = {action:'save',create,id,name,description,instructions,enabled,owner,fallback:fallback && (model!=='inherit' || !!reasoningEffort),useSkill,
+        const body = {action:'save',create,id,name,description,instructions,enabled,owner,useSkill,
           users:unique([...users,...splitIds(pending.users)]),groups:unique([...groups,...splitIds(pending.groups)]),
           tools:draft.customTools===customTools ? draft.tools :
             unique([...draft.tools.filter(t=>knownTools.includes(t)),...splitIds(draft.customTools)]),
@@ -494,6 +701,7 @@ window.__ModuleLoader__.load({
             unique(draft.keywordText.split(/[\n,，]+/).map(w=>w.trim()).filter(Boolean))}
         // An unrelated edit must not revalidate a model missing from today's catalog.
         if(create || model!==expert.model || reasoningEffort!==expert.reasoningEffort) Object.assign(body,{model,reasoningEffort})
+        if(create || JSON.stringify(fallback)!==JSON.stringify(expert.fallback)) body.fallback=fallback
         if(useSkill && (create || skillText!==detail.skillText)) body.skillText=skillText
         return save(body,cancel)
       }
@@ -721,6 +929,7 @@ window.__ModuleLoader__.load({
       const [detail,show] = useState(null)
       const [history,view] = useState(null)
       const [experts,manage] = useState(null)
+      const [main,configure] = useState(null)
       const [counts,setCounts] = useState({})
       function refreshCounts() {
         api('experts').then(result=>setCounts(result.counts)).catch(()=>setCounts({}))
@@ -741,6 +950,7 @@ window.__ModuleLoader__.load({
       }
       useEffect(()=>{refresh()},[])
       return h('div',{className:'im-shell'},h('style',null,css),h('div',{className:'im-body'},
+        main ? h(MainPage,{channel:main,back:()=>{configure(null);refresh()}}) :
         experts ? h(ExpertPage,{channel:experts,back:()=>{manage(null);refreshCounts()}}) :
         history ? h(History,{channel:history,back:()=>view(null)}) :
         detail ? h(BotForm,{channel:detail,state:states[detail[0]],refresh,back:()=>show(null)}) :
@@ -764,6 +974,7 @@ window.__ModuleLoader__.load({
                 !status?(loading?'读取中':'不可用'):status.running?'运行中':status.enabled?'未运行':'已关闭'),
               h(Picker,{data,scope:id,open:edit}),
               h('div',{className:'actions'},
+                button('主 Agent',()=>configure(channel),{className:'plain','aria-label':title+' 主 Agent'}),
                 button(h(React.Fragment,null,'专家管理',h('span',{className:'count'},counts[id]??'–')),
                   ()=>manage(channel),{className:'plain','aria-label':title+' 专家管理'}),
                 button('聊天记录',()=>view(channel),{className:'plain','aria-label':title+' 聊天记录'}),

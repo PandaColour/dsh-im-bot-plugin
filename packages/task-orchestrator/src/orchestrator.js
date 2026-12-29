@@ -64,6 +64,7 @@ export class TaskOrchestrator {
       contextFor: task => history?.beforeTask?.(channel, task) || [],
     })
     this.lanes = new Map()
+    this.pendingBatches = new Map()
     this.tasks = new Map()
     this.taskLocks = new Map()
     this.branchLocks = new Map()
@@ -118,7 +119,51 @@ export class TaskOrchestrator {
     if (!text) return null
     const historySeq = this.history?.record(this.channel, conversation, 'user', { text: original, messageId: message.messageId })
     if (await this._command(conversation, text)) return null
-    return this._serial(key, () => this._runDefault(conversation, text, message.messageId, historySeq))
+    if (!this.channel.chatContext) {
+      return this._serial(key, () => this._runDefault(conversation, text, message.messageId, historySeq))
+    }
+    const {messageId, createTime, quoteId, mentions} = message
+    return this._queueIncoming(conversation, {messageId, text, historySeq, createTime, quoteId, mentions})
+  }
+
+  // Only coalesce adjacent messages that are waiting for an occupied lane.
+  // Never change the input of a running task or mix principals and explicit commands.
+  _queueIncoming(conversation, event) {
+    const {key, kind, principal} = conversation
+    const queue = this.pendingBatches.get(key) || []
+    const previous = queue.at(-1)
+    const profile = this.channel.profile
+    const merge = !event.text.startsWith('/') && this.lanes.has(key)
+    if (merge && previous?.merge && previous.profile === profile && previous.events.length < 50
+        && previous.conversation.kind === kind && previous.conversation.principal.id === principal.id
+        && previous.conversation.principal.isOwner === principal.isOwner) {
+      previous.events.push(event)
+      return previous.result
+    }
+    const batch = {conversation, profile, merge, events:[event]}
+    this.pendingBatches.set(key,queue)
+    queue.push(batch)
+    batch.result = this._serial(key, () => {
+      queue.shift()
+      if (!queue.length) this.pendingBatches.delete(key)
+      const events = batch.events.filter(e=>!e.recalled && e.text)
+      if (this.stopped || !events.length || profile !== this.channel.profile) return null
+      const last = events.at(-1)
+      const text = events.map(e=>e.text).join('\n')
+      return this._runDefault(conversation, text, last.messageId, last.historySeq, events)
+    })
+    return batch.result
+  }
+
+  _updatePending({conversationId, messageId}, patch) {
+    if (!messageId) return
+    for (const queue of this.pendingBatches.values()) {
+      for (const batch of queue) {
+        if (conversationId && conversationId !== batch.conversation.conversationId) continue
+        const event = batch.events.find(e=>e.messageId===messageId)
+        if (event) Object.assign(event,patch)
+      }
+    }
   }
 
   async schedule({ conversation, title, text, timing, tool }) {
@@ -167,8 +212,9 @@ export class TaskOrchestrator {
 
   async handleRecall({ messageId, conversationId } = {}) {
     if (!messageId) return null
+    this._updatePending({messageId,conversationId},{recalled:true})
     this.history?.change(this.channel, { messageId, conversationId }, 'recalled')
-    const task = this.store.listTasks({}).find(item => item.messageId === String(messageId)
+    const task = this.store.listTasks({}).find(item => (item.messageId === String(messageId) || item.messageIds?.includes(String(messageId)))
       && item.conversation?.channelId === this.channel.id
       && (!conversationId || item.conversation?.conversationId === conversationId)
       && [TASK_STATUS.RUNNING, TASK_STATUS.BACKGROUND].includes(item.status))
@@ -190,6 +236,7 @@ export class TaskOrchestrator {
     } catch {
       return null
     }
+    for (const batch of this.pendingBatches.get(key) || []) batch.events.length = 0
     // Stop in-flight work immediately; otherwise cleanup would wait behind a
     // long-running message lane in _serial.
     await this._cancelConversationTasks(key)
@@ -261,6 +308,7 @@ export class TaskOrchestrator {
   }
 
   handleUpdated(event = {}) {
+    if (typeof event.text === 'string') this._updatePending(event,{text:event.text.trim()})
     this.history?.change(this.channel, event, 'edited')
   }
 
@@ -299,7 +347,7 @@ export class TaskOrchestrator {
     }
   }
 
-  async _runDefault(conversation, text, messageId, historySeq) {
+  async _runDefault(conversation, text, messageId, historySeq, events) {
     const key = conversationKey(conversation)
     const workspace = await this.workspaces.ensure(conversation, this.durationStats)
     const binding = this.store.getConversation(key) || {}
@@ -319,6 +367,7 @@ export class TaskOrchestrator {
       messageId, historySeq,
       command: text,
     })
+    if (events?.length > 1) task.messageIds = events.map(e=>e.messageId)
     await this._acknowledge(conversation, messageId)
     if (task.status === TASK_STATUS.CANCELED) return task
     const policy = roundPolicy(this.channel, conversation, this.config)
@@ -333,7 +382,10 @@ export class TaskOrchestrator {
         await this.send(conversation, { text: '收到，正在交给对应专家处理。' }).catch(() => {})
       }
     }
-    const input = firstTurn(text, policy)
+    // Do not feed history to the command parser, expert keyword matching, or the job store.
+    const body = events ? await this.channel.chatContext.build(conversation,events) : text
+    if (task.status === TASK_STATUS.CANCELED || this.stopped) return task
+    const input = firstTurn(body, policy)
     let template
     try {
       template = preparePrompt({ responseRoot: this.workspaces.root, workspace, conversation, channel: this.channel })
@@ -347,27 +399,19 @@ export class TaskOrchestrator {
       || (binding.kind && binding.kind !== conversation.kind)
       || (binding.principal && binding.principal.isOwner !== conversation.principal.isOwner)
     ))
+    const resumeId = fresh ? '' : binding.sessionId || ''
     const session = await this.runtime.start({
       conversation, workspace, template, task, text: input,
-      sessionId: fresh ? '' : binding.sessionId || '',
-      fresh,
+      sessionId: resumeId, fresh,
     })
     if (task.status === TASK_STATUS.CANCELED) {
       await this.runtime.cancel(session.sessionId)
       return task
     }
-    if (session.sessionId) {
-      this.store.setConversation(key, {
-        ...binding, workspace, sessionId: session.sessionId, key, scheduleOnly: false,
-        templateHash: template.hash, metadata: promptMetadata(conversation),
-        principal: conversation.principal, kind: conversation.kind,
-        channelId: conversation.channelId, conversationId: conversation.conversationId,
-      })
-    }
+    this._bindSession(task, session.sessionId, resumeId, template)
     if (fresh && session.sessionId && session.sessionId !== binding.sessionId) {
       void this.runtime.releaseSession?.(binding.sessionId)
     }
-    task.sessionId = session.sessionId || ''
     this._save(task, { status: TASK_STATUS.RUNNING, startedAt: nowIso(this.clock) })
 
     // Only the foreground wait is released on fork. A single completion path
@@ -470,26 +514,51 @@ export class TaskOrchestrator {
     void this._notifyBackground(task)
   }
 
-  async _activateNewSession(task, { alias = '', trigger = 'agent' } = {}) {
+  _bindSession(task, id, resumeId, template) {
+    task.sessionId = id || ''
+    task._freshSession = !resumeId || resumeId !== id
+    if (!id) return
+    const { conversation, conversationKey: key, workspace } = task
+    const binding = this.store.getConversation(key) || {}
+    if (task._freshSession) {
+      delete binding.forkedFrom
+      delete binding.forkJobId
+      delete binding.forkTrigger
+      delete binding.lastActiveMs
+    }
+    delete binding.forkMode
+    this.store.setConversation(key, {
+      ...binding, workspace, sessionId: id, key, scheduleOnly: false,
+      templateHash: template.hash, metadata: promptMetadata(conversation),
+      principal: conversation.principal, kind: conversation.kind,
+      channelId: conversation.channelId, conversationId: conversation.conversationId,
+    })
+  }
+
+  _handoff(task, child, alias, trigger) {
     const binding = this.store.getConversation(task.conversationKey) || {}
+    // The foreground owns the binding until this write. A's remaining rounds
+    // and eventual completion must never refresh B's activity or replace B.
+    if (child) delete binding.forkMode
+    else binding.forkMode = 'new_session'
     this.store.setConversation(task.conversationKey, {
-      ...binding,
-      sessionId: '',
-      forkedFrom: '',
-      forkJobId: task.id,
-      forkTrigger: trigger,
-      forkMode: 'new_session',
+      ...binding, sessionId: child, lastActiveMs: Number(this.clock()),
+      forkedFrom: child ? task.sessionId : '',
+      forkJobId: task.id, forkTrigger: trigger,
     })
     this._save(task, {
       runtimeType: TASK_TYPES.BRANCH,
       status: TASK_STATUS.BACKGROUND,
-      forkedSessionId: '',
-      forkMode: 'new_session',
+      forkedSessionId: child,
+      forkMode: binding.forkMode,
       forkTrigger: trigger,
       alias: alias || task.alias,
     })
     this._detachTask(task)
-    return { ok: true, activated: true, fallback: 'new_session', jobId: task.id, trigger }
+    return {
+      ok: true, activated: true, jobId: task.id, trigger,
+      ...(child ? { forkedSessionId: child } : { fallback: 'new_session' }),
+    }
   }
 
   async _forkTask(task, { alias = '', trigger = 'agent' } = {}) {
@@ -526,46 +595,31 @@ export class TaskOrchestrator {
           await this._notifyDelay(latest)
           return { ok: true, activated: false, reason: 'branch_limit', jobId: latest.id, message: '长时间任务，响应将延迟...' }
         }
-        // First turn has no completed turn to fork from. Clear the active
-        // binding and let the next user message create B naturally.
-        if (!latest.sessionId || (this.runtime.hasCompletedTurn && !this.runtime.hasCompletedTurn(latest.sessionId))) {
-          return this._activateNewSession(latest, { alias, trigger })
-        }
+        const source = latest.sessionId
         let child = ''
+        let message = 'fork 没有返回子 session'
         try {
-          child = await this.branch.fork({
-            sourceSessionId: latest.sessionId,
-            sourceSession: this.runtime.getSession?.(latest.sessionId),
-            cwd: latest.workspace,
-          })
+          if (source && (this.runtime.hasCompletedTurn?.(source) ?? true)) {
+            child = await this.branch.fork({
+              sourceSessionId: source,
+              sourceSession: this.runtime.getSession?.(source),
+              cwd: latest.workspace,
+            })
+          } else {
+            message = '没有可供 fork 的完整轮次'
+          }
         } catch (error) {
-          await this._notifyDelay(latest)
-          return { ok: false, activated: false, reason: 'fork_failed', jobId: latest.id, message: `fork 失败：${errorText(error)}` }
-        }
-        if (!child) {
-          await this._notifyDelay(latest)
-          return { ok: false, activated: false, reason: 'fork_failed', jobId: latest.id, message: 'fork 没有返回子 session' }
+          message = 'fork 失败：' + errorText(error)
         }
         if (latest.status !== TASK_STATUS.RUNNING) {
           return { ok: true, activated: false, reason: 'already_done', jobId: latest.id }
         }
-        const binding = this.store.getConversation(latest.conversationKey) || {}
-        this.store.setConversation(latest.conversationKey, {
-          ...binding,
-          sessionId: child,
-          forkedFrom: latest.sessionId,
-          forkJobId: latest.id,
-          forkTrigger: trigger,
-        })
-        this._save(latest, {
-          runtimeType: TASK_TYPES.BRANCH,
-          status: TASK_STATUS.BACKGROUND,
-          forkedSessionId: child,
-          forkTrigger: trigger,
-          alias: alias || latest.alias,
-        })
-        this._detachTask(latest)
-        return { ok: true, activated: true, jobId: latest.id, forkedSessionId: child, trigger }
+        // Dropping a resumed session here would lose the user's prior history.
+        if (!child && !latest._freshSession) {
+          await this._notifyDelay(latest)
+          return { ok: false, activated: false, reason: 'fork_failed', jobId: latest.id, message }
+        }
+        return this._handoff(latest, child || '', alias, trigger)
       })
     })
   }
@@ -578,13 +632,20 @@ export class TaskOrchestrator {
     while (!this.stopped && task.status !== TASK_STATUS.CANCELED) {
       if (!current?.ok) {
         // Replaying the original input after a continuation could repeat side effects.
-        if (round !== 1 || restarted || task.experts || task.runtimeType === TASK_TYPES.BRANCH || !(Number(this.config.sessionRetries) > 0)) {
+        if (current?.noReplay || round !== 1 || restarted || task.experts || task.runtimeType === TASK_TYPES.BRANCH || !(Number(this.config.sessionRetries) > 0)) {
           return this._finish(task, { ok: false, error: current?.error || 'task failed' })
         }
         restarted = true
         session = await this._restartSession(task, originalText, template)
+        if (!session) return this._finish(task, current)
         current = await session.result
         continue
+      }
+      const notices = [current.routeNotice, ...(task._expertRouteNotices || [])].filter(Boolean)
+      if (notices.length) {
+        task._expertRouteNotices?.clear()
+        await this._sendTask(task, {text:notices.join('\n')}, {modelReply:true})
+          .catch(error => this.log('warn','model notice failed',errorText(error)))
       }
       if (task._expert?.rejected) return this._finish(task, { ok: false, error: task._expert.rejected })
       if (task._requests?.some(({ id }) => !task.experts?.[id])) {
@@ -626,20 +687,24 @@ export class TaskOrchestrator {
   }
 
   async _restartSession(task, text, template) {
-    const next = await this.runtime.start({
-      conversation: task.conversation,
-      workspace: task.workspace,
-      sessionId: '',
-      template, text, task,
-      fresh: true,
+    // Serialize only startup and ID publication with fork, never the model turn.
+    return this._withTaskLock(task.id, async () => {
+      if (task.status !== TASK_STATUS.RUNNING || task.runtimeType !== TASK_TYPES.DEFAULT) return null
+      const next = await this.runtime.start({
+        conversation: task.conversation,
+        workspace: task.workspace,
+        sessionId: '',
+        template, text, task,
+        fresh: true,
+      })
+      if (task.status === TASK_STATUS.CANCELED) {
+        await this.runtime.cancel(next.sessionId)
+        return null
+      }
+      this._bindSession(task, next.sessionId, '', template)
+      this._save(task, { sessionId: task.sessionId })
+      return next
     })
-    task.sessionId = next.sessionId || ''
-    this._save(task, { sessionId: task.sessionId })
-    if (task.conversationKey) {
-      const binding = this.store.getConversation(task.conversationKey) || {}
-      this.store.setConversation(task.conversationKey, { ...binding, sessionId: task.sessionId })
-    }
-    return next
   }
 
   async _finish(task, result) {
@@ -649,6 +714,12 @@ export class TaskOrchestrator {
   async _finishUnlocked(task, result) {
     if (task.status === TASK_STATUS.CANCELED || task.status === TASK_STATUS.DONE) return task
     this._clearTaskTimers(task.id)
+    if (task.runtimeType === TASK_TYPES.DEFAULT && task.sessionId) {
+      const binding = this.store.getConversation(task.conversationKey)
+      if (binding?.sessionId === task.sessionId) {
+        this.store.setConversation(task.conversationKey, { ...binding, lastActiveMs: Number(this.clock()) })
+      }
+    }
     if (!result?.ok) {
       const done = this._save(task, {
         status: TASK_STATUS.FAILED,

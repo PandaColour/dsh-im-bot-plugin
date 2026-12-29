@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { digest, modelKey, parseBackups } from './model-routes.js'
+export { digest, modelKey } from './model-routes.js'
 import { readFile, readSkill, commitExpertFiles, validId } from './expert-files.js'
 import { parse, stringify } from 'yaml'
 
@@ -8,13 +9,10 @@ export const readTools = ['read', 'read_image', 'glob', 'grep']
 export const fileTools = [...readTools, 'write', 'edit', 'str_replace_editor', 'apply_patch']
 export const nativeDelegation = ['subagent', 'subagent_fork', 'list_subagent_models', 'list_agents',
   'send_message', 'wait_agent', 'close_agent', 'resume_agent', 'interrupt_agent', 'spawn_agent', 'workflow']
-const reserved = /^(?:branch_|expert_|subagent|spawn|fork|schedule|terminal|agent_|delegate|run_code|bash|pwsh|shell|skill|session_|cua_|plugin_|cordis_|job_|workflow)/i
+const reserved = /^(?:lark_context_|lark_recent_|main_agent_|branch_|expert_|subagent|spawn|fork|schedule|terminal|agent_|delegate|run_code|bash|pwsh|shell|skill|session_|cua_|plugin_|cordis_|job_|workflow)/i
 const object = value => !!value && Object.getPrototypeOf(value) === Object.prototype
 const string = (v, max = 256) => typeof v === 'string' && !!v.trim() && v.length <= max
 const array = value => Array.isArray(value) && value.length <= 256 && value.every(x => string(x))
-export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-export const modelKey = m => digest([m.provider, m.model]).slice(0, 16)
-
 function check(ok, reason) {
   if (!ok) throw new Error(reason)
 }
@@ -23,7 +21,9 @@ function validate(id, spec) {
   check(validId(id) && object(spec), '专家 ID 或格式无效')
   check(string(spec.name, 64) && string(spec.description, 800), '需要专家名称和职责说明')
   check(spec.enabled === undefined || typeof spec.enabled === 'boolean', 'enabled 应为布尔值')
-  check(spec.fallback === undefined || typeof spec.fallback === 'boolean', 'fallback 应为布尔值')
+  check(spec.fallback === undefined || typeof spec.fallback === 'boolean' ||
+    (Array.isArray(spec.fallback) && spec.fallback.every(m => object(m) && string(m.provider) && string(m.model)
+      && (m.reasoningEffort === undefined || string(m.reasoningEffort)))), '备用模型列表无效')
   check(spec.instructions === undefined || string(spec.instructions, 16000), '专家指令无效')
   check(spec.skill === undefined || spec.skill === 'subagents/' + id + '/SKILL.md', '专家指令文件路径无效')
   const { access = {}, tools = readTools, model = 'inherit', keywords = [] } = spec
@@ -110,7 +110,7 @@ export class ExpertRegistry {
         }
         // Unrelated grants must not invalidate active jobs or enter the runtime fingerprint.
         const { access: _access, ...role } = spec
-        result.push({ enabled: true, fallback: false, tools: readTools, keywords: [], model: 'inherit', ...role, id, instructions })
+        result.push({ enabled: true, fallback: 'inherit', tools: readTools, keywords: [], model: 'inherit', ...role, id, instructions })
       }
       return result
     } catch { return [] } // Broken or cross-account configuration grants no access.
@@ -148,6 +148,11 @@ export class ExpertRegistry {
 
   async #update(args, verify) {
     verify()
+    if (args.action === 'main') return this.models.main.read(this.channel.id)
+    if (args.action === 'save_main') {
+      const { action, ...changes } = args
+      return this.models.main.save(this.channel.id, changes, verify)
+    }
     const { entries, version } = this.snapshot()
     const { action, id, skillText } = args
     if (action === 'list') return { file: this.file, subagents: entries, version }
@@ -166,7 +171,7 @@ export class ExpertRegistry {
         check(action === 'save', '未知的专家操作')
         if (args.create) check(!old, '专家 ID 已存在')
         const spec = { ...old, access: { ...old?.access } }
-        for (const key of ['name','description','instructions','enabled','keywords','tools','fallback']) {
+        for (const key of ['name','description','instructions','enabled','keywords','tools']) {
           if (Object.hasOwn(args, key)) spec[key] = args[key]
         }
         if (spec.instructions === '') delete spec.instructions
@@ -174,6 +179,11 @@ export class ExpertRegistry {
         check(args.useSkill === undefined || typeof args.useSkill === 'boolean', '指令文件设置无效')
         if (args.useSkill === true) spec.skill = 'subagents/' + id + '/SKILL.md'
         if (args.useSkill === false) delete spec.skill
+        if (args.fallback === 'inherit') delete spec.fallback
+        else if (typeof args.fallback === 'boolean') spec.fallback = args.fallback
+        else if (args.fallback !== undefined) {
+          spec.fallback = parseBackups(args.fallback, (await this.models.catalog()).models)
+        }
         await this.#applyModel(spec, args)
         if (skillText !== undefined) {
           check(string(skillText, 32000), 'SKILL.md 需要 1 到 32000 个字符')
@@ -203,9 +213,11 @@ export class ExpertRegistry {
       spec.model = 'inherit'
       if (!effort) return
       const { models, web } = await this.models.catalog()
-      const main = this.models.current?.(this.channel.id) ?? web
-      const selected = main && models.find(m => modelKey(m) === modelKey(main))
-      check(selected?.efforts?.some(e => e.id === effort), '当前主模型不支持此思考强度')
+      const available = ['owner','other','group'].some(kind => {
+        const main = this.models.current?.(this.channel.id,kind) ?? web
+        return main && models.find(m => modelKey(m) === modelKey(main))?.efforts?.some(e => e.id === effort)
+      })
+      check(available, '当前主模型不支持此思考强度')
       spec.reasoningEffort = effort
       return
     }
