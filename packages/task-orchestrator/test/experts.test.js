@@ -183,7 +183,8 @@ test('only IM actors see tools, explicit routing and hot disable apply to existi
   assert.ok(guard({ name: 'send_message' }))
   assert.equal(guard({ name: 'delegate' }), undefined)
   assert.ok(tools.has('expert_manage'))
-  assert.ok(!tools.has('delegate'))
+  assert.ok(tools.has('delegate'))
+  assert.match(section.text(), /@general/)
   const manage = tools.get('expert_manage')
   await manage.execute({ ...config, groups: ['team'], keywords: ['查月报'] }, { agent: parent })
   const { version } = await manage.execute({ action:'list' }, { agent:parent })
@@ -209,8 +210,9 @@ test('only IM actors see tools, explicit routing and hot disable apply to existi
   assert.equal(calls.length, 1)
   await registry.manage(owner, { action: 'disable', id: 'audit' })
   service.mount(parent, job(group))
-  assert.ok(!tools.has('delegate'))
-  assert.equal(section.text(), '')
+  assert.ok(tools.has('delegate'))
+  assert.match(section.text(), /@general/)
+  assert.doesNotMatch(section.text(), /audit/)
 })
 
 test('multiple writers in one job queue, revoke takes effect before another tool call or queued activation', async t => {
@@ -460,4 +462,343 @@ test('ordinary group acknowledgement cannot expose or auto-start delegated exper
   assert.equal(calls.length,1)
   done(0)
   assert.match(JSON.stringify(await after), /报告/)
+})
+
+const parentRoute = { provider:'p', model:'m', reasoningEffort:'high' }
+const pro = { provider:'p', model:'pro' }
+const nextTick = () => new Promise(resolve => setImmediate(resolve))
+
+async function selectionFixture(t) {
+  const f = runtimeFixture(t)
+  const { registry, parent, service, subagents } = f
+  parent.model = { current: () => parentRoute }
+  registry.models.current = () => parentRoute
+  const settings = {
+    routes: [pro], allowedRoutes() { return this.routes }, defaultRoute() { return this.default },
+  }
+  const llm = { resolveModelInfo: async () => ({reasoning:{efforts:[{id:'max'}],defaultEffort:'max'}}) }
+  service.ctx.get = name => ({subagentModelSelection:settings, subagents, llm})[name]
+  await registry.manage(owner, {...config, groups:['team'], keywords:['月报']})
+  const tools = new Map()
+  parent.ctx.tools.register = tool => { tools.set(tool.name, tool); return () => tools.delete(tool.name) }
+  parent.ctx.tools.restrict = () => {}
+  parent.ctx.tools.guard = () => {}
+  parent.ctx.systemPrompt = { section(s) { f.section = s } }
+  return Object.assign(f, {settings, llm, tools})
+}
+
+test('empty expert settings use live DSH defaults and authorized choices, with model-specific resume', async t => {
+  const { service, parent, settings, calls, done, job } = await selectionFixture(t)
+  async function run(fields, expected, resumed = false) {
+    const i = calls.length
+    const pending = service.delegate(job(), parent, [{id:'audit',task:'分析',resume:true,...fields}])
+    await nextTick()
+    assert.equal(calls.length, i+1)
+    assert.equal(!!calls[i].resumed, resumed)
+    assert.deepEqual(calls[i].agentOptions, expected)
+    if (!resumed) done(i)
+    assert.equal((await pending)[0].status, 'completed')
+  }
+  await run({...pro,reasoning_effort:'max'}, {...pro,reasoningEffort:'max'})
+  await run({...pro,reasoning_effort:'max'}, undefined, true)
+  await run(pro, {...pro,reasoningEffort:undefined})
+  settings.default = {provider:'p',model:'m'}
+  settings.routes = undefined
+  await run({}, {...settings.default,reasoningEffort:undefined})
+  settings.default = undefined
+  await run({}, undefined)
+})
+
+test('fixed expert model or effort wins over both DSH default and delegation arguments', async t => {
+  const {service, parent, settings, registry, calls, done, job} = await selectionFixture(t)
+  settings.default = pro
+  for (const [patch, expected] of [
+    [{model:'m',reasoningEffort:'high'}, parentRoute],
+    [{model:'m',reasoningEffort:''}, parentRoute],
+    [{model:'inherit',reasoningEffort:'high'}, {reasoningEffort:'high'}],
+  ]) {
+    await registry.manage(owner, {...config,...patch})
+    const i = calls.length
+    const pending = service.delegate(job(), parent, [{id:'audit',task:'核对',...pro,reasoning_effort:'max'}])
+    await nextTick()
+    assert.deepEqual(calls[i].agentOptions, expected)
+    done(i)
+    await pending
+  }
+})
+
+test('unauthorized, partial, disabled and revoked DSH selections do not start or fall back', async t => {
+  const { service, parent, settings, calls, job, llm, registry } = await selectionFixture(t)
+  registry.models.main = {fallback: () => [parentRoute]}
+  const check = async fields => {
+    const pending = service.delegate(job(), parent, [{id:'audit',task:'分析',...fields}])
+    await nextTick()
+    assert.equal(calls.length, 0)
+    assert.equal((await pending)[0].status, 'blocked')
+  }
+  await check({...pro,provider:'other'})
+  await check({model:'pro'})
+  await check({reasoning_effort:'max'})
+  await check({...pro,reasoning_effort:'invalid'})
+  settings.routes = undefined
+  await check(pro)
+  settings.routes = [pro]
+  llm.resolveCallConfig = async () => { settings.routes = undefined }
+  await check(pro)
+  settings.allowedRoutes = () => { throw new Error('invalid') }
+  await check(pro)
+})
+
+test('only eligible IM sessions expose authorized choices and /expert retains the requested task', async t => {
+  const f = await selectionFixture(t)
+  const {service, parent, tools, job, events, calls, done, settings} = f
+  const task = job(group)
+  task.command = '/expert audit 核对本周数据'
+  task._ackOnly = true
+  service.mount(parent, task)
+  assert.equal(tools.has('delegate'), false)
+  assert.equal(tools.has('expert_models'), false)
+  task._ackOnly = false
+  service.mount(parent, task)
+  const exec = {agent:parent,signal:new AbortController().signal}
+  const fields = () => tools.get('delegate').parameters.properties.jobs.items.properties
+  assert.ok(fields().reasoning_effort && fields().provider && fields().model)
+  assert.ok(f.section.text().includes('pro'))
+  assert.deepEqual((await tools.get('expert_models').execute(pro, exec)).efforts, ['max'])
+  await assert.rejects(tools.get('expert_models').execute({...pro,provider:'no'}, exec))
+  const start = events['agent/pre-step'](exec, () => ({kind:'enter',messages:[{source:{kind:'user'},content:[]}]}))
+  await nextTick()
+  assert.equal(calls.length, 0)
+  assert.match(JSON.stringify(await start), /delegate.*audit/)
+  const pending = tools.get('delegate').execute({jobs:[{id:'audit',task:'缩写',...pro}]}, exec)
+  await nextTick()
+  assert.match(calls[0].prompt[0].text, /核对本周数据/)
+  assert.equal(calls[0].agentOptions.model, 'pro')
+  done(0)
+  await pending
+  assert.equal(await service.finishRequests(parent, exec.signal), undefined)
+  settings.routes = undefined
+  service.mount(parent, job(group))
+  assert.equal(fields().model, undefined)
+  assert.equal(tools.has('expert_models'), false)
+  service.mount(parent, job(other))
+  assert.equal(tools.has('delegate'), true)
+  assert.doesNotMatch(f.section.text(), /audit/)
+})
+
+test('keyword auto-dispatch still runs once with the DSH default if the parent skips delegate', async t => {
+  const {service, parent, events, job, calls, done, settings} = await selectionFixture(t)
+  const task = job(group)
+  task.command = '月报'
+  settings.default = pro
+  service.mount(parent, task)
+  const info = {agent:parent,signal:new AbortController().signal}
+  const start = events['agent/pre-step'](info, () => ({kind:'enter',messages:[{source:{kind:'user'},content:[]}]}))
+  await nextTick()
+  assert.equal(calls.length, 0)
+  await start
+  const pending = service.finishRequests(parent, info.signal)
+  await nextTick()
+  assert.deepEqual(calls[0].agentOptions, {...pro,reasoningEffort:undefined})
+  done(0)
+  assert.match(await pending, /报告/)
+  assert.equal(await service.finishRequests(parent, info.signal), undefined)
+  assert.equal(calls.length, 1)
+})
+
+test('a failed resume cannot start a fresh child after the selected route is revoked', async t => {
+  const {service, parent, settings, calls, done, job, subagents} = await selectionFixture(t)
+  const delegate = () => service.delegate(job(), parent, [{id:'audit',task:'继续核对',resume:true,...pro}])
+  const first = delegate()
+  await nextTick()
+  done(0)
+  await first
+  subagents.sendMessage = async () => {
+    settings.routes = undefined
+    throw Object.assign(new Error('cannot resume'), {code:'NOT_RESUMABLE'})
+  }
+  const pending = delegate()
+  await nextTick()
+  assert.equal(calls.length, 1)
+  assert.equal((await pending)[0].status, 'blocked')
+})
+
+const general = {id:'@general',task:'分析用户增长数据'}
+
+test('no roles required for a temporary DSH-selected child, no config and no reuse across requests', async t => {
+  const f = await selectionFixture(t)
+  const {service, registry, parent, job, tools, calls, done, dir, hub} = f
+  await registry.manage(owner, {action:'remove',id:'audit'})
+  fs.unlinkSync(registry.file)
+  hub.runtime = {bindings:new Map()}
+  const task = job(other)
+  service.mount(parent,task)
+  const exec = {agent:parent,signal:new AbortController().signal}
+  assert.ok(tools.has('delegate'))
+  assert.match(f.section.text(), /@general/)
+  assert.deepEqual((await tools.get('expert_models').execute(pro,exec)).efforts,['max'])
+  const pending = tools.get('delegate').execute({jobs:[{...general,...pro,reasoning_effort:'max'}]}, exec)
+  await nextTick()
+  assert.equal(calls.length,1)
+  const spec = calls[0]
+  assert.deepEqual(spec.agentOptions, {...pro,reasoningEffort:'max'})
+  assert.equal(spec.cwd,dir)
+  assert.equal(spec.provider,'spawn')
+  assert.equal(spec.maxDepth,1)
+  assert.equal(hub.runtime.bindings.get(spec.childId).principal.id,'user')
+  assert.match(spec.prompt[0].text,/分析用户增长数据/)
+  done(0,'增长了 5%')
+  assert.deepEqual((await pending).reports,[{id:'@general',status:'completed',summary:'增长了 5%'}])
+  assert.equal(hub.runtime.bindings.size,0)
+  const next = job(other)
+  service.mount(parent,next)
+  const again = service.delegate(next,parent,[{...general,...pro,reasoning_effort:'max',resume:true}])
+  await nextTick()
+  assert.notEqual(calls[1].childId,spec.childId)
+  assert.doesNotMatch(calls[1].prompt[0].text,/增长了 5%/)
+  done(1)
+  await again
+  assert.equal(fs.existsSync(registry.file),false)
+})
+
+test('configured experts win on commands and keyword matches, even after revocation', async t => {
+  const f = await selectionFixture(t)
+  const {service, registry, parent, job, calls, done} = f
+  await registry.manage(owner,{...config,model:'m',reasoningEffort:'high',keywords:['核对月报'],groups:['team']})
+  for (const command of ['核对月报金额','/expert audit 核对数字']) {
+    const task = job(group)
+    task.command = command
+    service.mount(parent,task)
+    assert.doesNotMatch(f.section.text(), /@general/)
+    const i = calls.length
+    const refused = await service.delegate(task,parent,[general])
+    assert.equal(refused[0].status,'blocked')
+    assert.equal(task._expert.rejected,undefined)
+    const accepted = service.delegate(task,parent,[{id:'audit',task:'核对',...pro}])
+    await nextTick()
+    assert.equal(calls.length,i+1)
+    if (command.startsWith('/expert')) {
+      assert.equal(calls[i].resumed,true)
+      assert.equal(calls[i].childId,calls[0].childId)
+    } else {
+      assert.deepEqual(calls[i].agentOptions,parentRoute)
+      done(i)
+    }
+    assert.equal((await accepted)[0].status,'completed')
+  }
+  const task = job(group)
+  task.command = '/expert audit 核对'
+  service.mount(parent,task)
+  await registry.manage(owner,{action:'disable',id:'audit'})
+  for (const id of ['audit','@general','unknown']) {
+    assert.equal((await service.delegate(task,parent,[{...general,id}]))[0].status,'blocked')
+  }
+  assert.equal(calls.length,2)
+})
+
+test('generic child is workspace scoped and cannot acquire role instructions or privileged tools', async t => {
+  const f = await selectionFixture(t)
+  const {service, registry, job, parent, calls, done, guards} = f
+  await registry.manage(owner,{...config,tools:['query_database'],instructions:'专有指令',model:'m'})
+  await registry.manage(owner,{...config,id:'general',tools:['query_database']})
+  const task = job(group)
+  task.command = '分析用户增长数据'
+  service.mount(parent,task)
+  assert.match(f.section.text(),/优先.*专家/)
+  assert.match(f.section.text(),/@general/)
+  const pending = service.delegate(task,parent,[general])
+  await nextTick()
+  assert.equal(calls.length,1)
+  const guard = guards.get(calls[0].childId)
+  assert.doesNotMatch(calls[0].prompt[0].text,/专有指令|提供证据/)
+  const args = {file_path:'data.csv'}
+  assert.equal(guard({name:'read',arguments:args}),undefined)
+  assert.ok(guard({name:'read',arguments:{file_path:'../other/data.csv'}}))
+  assert.ok(guard({name:'read',arguments:args,host:{id:'dev'}}))
+  for(const name of ['write','bash','query_database','delegate','expert_manage','subagent','branch_fork','skill']) {
+    assert.ok(guard({name,arguments:args}),name)
+  }
+  parent.ctx.tools.getAll = () => []
+  assert.ok(guard({name:'read',arguments:args}))
+  done(0)
+  await pending
+})
+
+test('generic tasks use live DSH defaults, reject unauthorized routes and cannot outlive the parent', async t => {
+  const {service, parent, settings, job, calls, done, guards, tools} = await selectionFixture(t)
+  settings.routes = undefined
+  settings.default = pro
+  const first = job(other)
+  service.mount(parent, first)
+  const tool = tools.get('delegate')
+  assert.ok(tool)
+  assert.equal(tool.parameters.properties.jobs.items.properties.model,undefined)
+  assert.equal((await service.delegate(first,parent,[{...general,...pro}]))[0].status,'blocked')
+  const second = job(other)
+  service.mount(parent, second)
+  await assert.rejects(tool.execute({jobs:[general]}, {agent:parent}))
+  const pending = service.delegate(second,parent,[{...general,readOnly:false}])
+  await nextTick()
+  assert.equal(calls.length,1)
+  assert.deepEqual(calls[0].agentOptions,{...pro,reasoningEffort:undefined})
+  const guard = guards.get(calls[0].childId)
+  const write = {name:'write',arguments:{file_path:'summary.md'}}
+  assert.equal(guard(write),undefined)
+  second.status='canceled'
+  assert.ok(guard(write))
+  done(0)
+  assert.equal((await pending)[0].status,'blocked')
+})
+
+test('parallel generic analyses have separate receipts, deduplicate within the job and cancel together',async t=>{
+  const {service,parent,job,calls,interrupts,hub} = await selectionFixture(t)
+  hub.runtime = {bindings:new Map()}
+  const task = job(other)
+  service.mount(parent,task)
+  const pending = service.delegate(task,parent,[general,{...general,task:'分析用户留存'},general])
+  await nextTick()
+  assert.equal(calls.length,2)
+  assert.equal(Object.keys(task.experts).length,2)
+  assert.equal(hub.runtime.bindings.size,2)
+  service.cancel(task)
+  assert.deepEqual((await pending).map(r=>r.status),['cancelled','cancelled','cancelled'])
+  assert.equal(hub.runtime.bindings.size,0)
+  assert.equal(interrupts.length,2)
+})
+
+test('child-local additions stay out of declarations and execution, including after the current directory changes', async t => {
+  const {service,parent,job,events,calls,done} = await selectionFixture(t)
+  const task = job(other)
+  service.mount(parent,task)
+  const pending = service.delegate(task,parent,[general])
+  await nextTick()
+  const additions = [{name:'read'}]
+  const source = {getAll:()=>additions,get:name=>additions.find(t=>t.name===name)}
+  let root = source, guard, assemble, cwd = task.workspace
+  const child = {
+    id:calls[0].childId, session:{header:{parentSession:parent.id,origin:'subagent'}},
+    ctx:{
+      get:key=>key==='workingDirectory'?{get:()=>cwd}:undefined,
+      on(event,fn){if(event==='system-prompt/assemble')assemble=fn},
+      tools:{
+        getAll:source.getAll,restrict(){},guard(fn){guard=fn},
+        setRoot(filtered){filtered.include(source);root=filtered},
+      },
+    },
+  }
+  events['agent/created']({agent:child})
+  additions.push({name:'cua_run_code'},{name:'expert_manage'})
+  assert.deepEqual(root.getAll(child),[{name:'read'}])
+  assert.equal(root.get('read',child),additions[0])
+  assert.equal(root.get('cua_run_code',child),undefined)
+  assert.ok(guard({name:'cua_run_code',arguments:{}}))
+  const read = {name:'read',arguments:{file_path:'sales.csv'}}
+  assert.equal(guard(read),undefined)
+  cwd=path.dirname(cwd)
+  assert.ok(guard(read))
+  const sections = [{name:'computer-use:dsh-cua'},{name:'other'}]
+  const result = await assemble(null,{agent:child},()=>({sections}))
+  assert.deepEqual(result.sections,[sections[1]])
+  done(0)
+  await pending
 })

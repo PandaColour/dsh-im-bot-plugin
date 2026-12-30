@@ -19,7 +19,10 @@ function fixture(t) {
   const disposed = []
   let emit
   const ctx = {
-    on(_, cb) { emit = cb; return () => {} },
+    on(event, cb) {
+      if (event === 'session/event') emit = cb
+      return () => {}
+    },
     agents: {
       async create(opts) {
         const id = opts.sessionId

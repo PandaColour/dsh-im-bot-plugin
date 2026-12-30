@@ -130,6 +130,17 @@ export class DshAgentRuntime {
     this.disposers.push(ctx.on('session/event', (session, event) => {
       this._onSessionEvent(session, event)
     }))
+    this.disposers.push(ctx.on('agent/turn-stopping', async ({agent, signal}) => {
+      const turn = this.active.get(agent.id)
+      if (!turn || turn.waiting || !this.experts) return
+      const note = await this.experts.finishRequests(agent, signal)
+      if (!note || signal.aborted || this.active.get(agent.id) !== turn) return
+      // The provisional answer predates the required expert receipts. Keep
+      // only the summary generated in the next step of this same turn.
+      turn.texts.length = 0
+      if (turn.plan) turn.plan.usedTools = true
+      agent.inject(userMessage(note))
+    }))
   }
 
   identity(channelId, conversation) {

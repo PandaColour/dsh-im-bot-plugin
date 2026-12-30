@@ -457,7 +457,8 @@ window.__ModuleLoader__.load({
       h('input',{type:'checkbox',checked,onChange:e=>onChange(e.target.checked)}),text)
     function expertModel(data,expert) {
       const inherit = expert.model==='inherit'
-      if (inherit && mixedMain(data)) return expert.reasoningEffort ? '跟随主模型 · '+expert.reasoningEffort : '模型和思考强度跟随会话'
+      if (inherit && !expert.reasoningEffort) return '按 DSH 子智能体设置'
+      if (inherit && mixedMain(data)) return '跟随主模型 · '+expert.reasoningEffort
       const main = data.primary?.owner || {model:data.currentModel,reasoningEffort:data.currentEffort}
       const model = data.models.find(m=>m.key===(inherit?main.model:expert.model))
       if (!expert.reasoningEffort && mixedMain(data) && model && Object.values(data.primary).some(r=>r.model===expert.model)) {
@@ -515,7 +516,7 @@ window.__ModuleLoader__.load({
 
     function ExpertList({data,edit,store}) {
       if(!data.experts.length) return h('div',{className:'empty'},
-        h('strong',null,'暂无专家'),h('small',null,'新建专家，设置职责、可用工具和授权会话。'))
+        h('strong',null,'暂无专家'),h('small',null,'主 Agent 仍可按需调用通用子智能体，模型按 DSH 设置选择。需要固定职责、工具或授权范围时，可新建专家。'))
       return data.experts.map(e=>h('div',{className:'expert-row',key:e.id},
         h('div',{className:'expert-info'},
           h('strong',null,e.name),h('small',null,e.id),
@@ -557,6 +558,8 @@ window.__ModuleLoader__.load({
             button('专家列表',()=>{store.clear();tab(false)},{'aria-pressed':!access,disabled:saving}),
             button('会话授权',()=>{store.clear();tab(true)},{'aria-pressed':access,disabled:saving})),
           !access && error && h('p',{className:'error',role:'alert'},error),
+          !access && data.experts.length > 0 && h('p',{className:'muted notice'},
+            '委派任务时优先使用匹配的授权专家。没有匹配时，主 Agent 可按 DSH 选模设置调用通用子智能体。'),
           saving && h('p',{className:'muted',role:'status'},'保存中…'),
           access ? h(AuthorizationList,{store}) : h(ExpertList,{data,edit:open,store})))
     }
@@ -611,14 +614,16 @@ window.__ModuleLoader__.load({
       return h('div',{className:'expert-pair'},
         h('label',{className:'field'},'模型',
           h('select',{name:prefix+'model',value:row.model,required:true,onChange:e=>change(e.target.value)},
-            inheritLabel ? h('option',{value:'inherit'},inheritLabel+(!mixed&&main.model?' · '+(models.find(m=>m.key===main.model)?.name||'暂不可用'):''))
+            inheritLabel ? h('option',{value:'inherit'},expert && !row.reasoningEffort ? '按 DSH 子智能体设置'
+              : inheritLabel+(!mixed&&main.model?' · '+(models.find(m=>m.key===main.model)?.name||'暂不可用'):''))
               : h('option',{value:'',disabled:true},'请选择备用模型'),
             !inherited && row.model && !selected && h('option',{value:row.model,disabled:true},(row.modelName||'原模型')+'（不可用）'),
             models.map(m=>h('option',{value:m.key,key:m.key,disabled:exclude.includes(m.key)},modelName(models,m))))),
         h('label',{className:'field'},'思考强度',
           h('select',{name:prefix+'reasoningEffort',disabled:!efforts.length&&!unavailable,
             value:row.reasoningEffort,onChange:e=>update({model:row.model,reasoningEffort:e.target.value})},
-            h('option',{value:''},partialMatch?'按会话或模型默认强度':(inherited?inheritLabel:sameAsMain?'跟随主模型':'模型默认')+(defaultName?' · '+defaultName:'')),
+            h('option',{value:''},expert && inherited ? '按 DSH 子智能体设置'
+              : partialMatch?'按会话或模型默认强度':(inherited?inheritLabel:sameAsMain?'跟随主模型':'模型默认')+(defaultName?' · '+defaultName:'')),
             unavailable && h('option',{value:row.reasoningEffort,disabled:true},row.reasoningEffort+'（原设置，暂不可用）'),
             efforts.map(e=>h('option',{value:e.id,key:e.id},e.name)))))
     }
@@ -718,7 +723,9 @@ window.__ModuleLoader__.load({
         h('h2',null,'模型与思考强度'),
         data.modelError && h('p',{className:'error',role:'alert'},data.modelError),
         h(RouteFields,{data,row:draft,update,expert:true,inheritLabel:'跟随主模型'}),
-        mixedMain(data)&&h('p',{className:'muted notice'},'各类会话设置不同。未指定强度时，同一模型跟随主会话，跨模型使用模型默认强度。'),
+        h('p',{className:'muted notice'},draft.model==='inherit'
+          ? '仅指定强度时使用主模型。两项都未指定时，主 Agent 可从 DSH 授权的模型中选择。未选择时使用子智能体默认模型，未设默认模型则跟随主会话。'
+          : '未指定强度时，同一模型跟随主会话，跨模型使用模型默认强度。'),
         h('label',{className:'field'},'备用模型',
           h('select',{name:'fallbackMode',value:mode,onChange:e=>switchTo(e.target.value)},
             h('option',{value:'inherit'},'继承主 Agent 备用列表（'+(data.fallback?.length||0)+'）'),

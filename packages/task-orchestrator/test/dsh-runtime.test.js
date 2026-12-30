@@ -30,7 +30,7 @@ test('creates a session with workspace cwd and resolves on turn end', async () =
   })
   assert.equal(ctx.agents.created.meta.cwd, '/tmp/workspace')
   assert.equal(ctx.handle.agent.last.role, 'user')
-  for (const listener of ctx.listeners) {
+  for (const listener of ctx.listeners.filter(row => row.event === 'session/event')) {
     listener.fn({ id: started.sessionId }, {
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text: 'answer' }] } },
@@ -38,6 +38,29 @@ test('creates a session with workspace cwd and resolves on turn end', async () =
     listener.fn({ id: started.sessionId }, { type: 'turn/end', data: { turn: 1 } })
   }
   assert.deepEqual(await started.result, { ok: true, text: 'answer' })
+})
+
+test('required expert receipts replace a premature answer in the same DSH turn', async () => {
+  const ctx = fakeCtx()
+  const runtime = new DshAgentRuntime(ctx)
+  const started = await runtime.start({workspace:'/tmp/workspace', text:'月报'})
+  const agent = ctx.handle.agent
+  agent.id = started.sessionId
+  const notes = []
+  agent.inject = message => notes.push(message.content[0].text)
+  const emit = ctx.listeners.find(row => row.event === 'session/event').fn
+  const stop = ctx.listeners.find(row => row.event === 'agent/turn-stopping').fn
+  const answer = text => emit(agent,{type:'assistant/message',data:{message:{content:[{type:'text',text}]}}})
+  runtime.experts = {finishRequests: async () => notes.length ? undefined : '审查回执'}
+  const signal = new AbortController().signal
+  await stop({agent:{id:'web'}, signal})
+  answer('提前作答')
+  await stop({agent, signal})
+  answer('核实后的答复')
+  await stop({agent, signal})
+  emit(agent,{type:'turn/end',data:{turn:1}})
+  assert.deepEqual(notes, ['审查回执'])
+  assert.deepEqual(await started.result, {ok:true,text:'核实后的答复'})
 })
 
 test('fresh task always creates a new session', async () => {
