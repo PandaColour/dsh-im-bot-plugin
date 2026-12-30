@@ -12,7 +12,7 @@ const user = {key:'@_user_2',id:'ou_user',name:'小助手机器人'}
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'im-context-'))
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
-  const options={profile:'cli_test',contextRoot:root,group:{replyOn:'all',privateGroups:['oc_free']}}
+  const options={profile:'cli_test',contextRoot:root,replyOn:'all',privateGroups:['oc_free']}
   const channel=new LarkChannel(options)
   channel.botOpenId='ou_bot'
   channel.botName=bot.name

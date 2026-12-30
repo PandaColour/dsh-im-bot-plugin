@@ -29,7 +29,6 @@ function fixture(t) {
     const fs = require('node:fs')
     const args = process.argv.slice(2)
     fs.appendFileSync(process.env.DSH_HOME + '/calls', JSON.stringify(args) + '\\n')
-    if (args.includes('--help')) process.exit(1)
     function option(name) {
       const i = process.argv.indexOf(name)
       if (i > 0) return process.argv[i+1]
@@ -53,7 +52,8 @@ function fixture(t) {
     }
     if (text.length < 64) fs.writeFileSync(text + '.json', JSON.stringify(detail))
     if (text === 'failure') process.exit(1)
-    console.log(JSON.stringify({ type: 'final', final: { sessionId: 'task', text } }))
+    console.log(JSON.stringify({ type: 'final', sessionId: 'task', text }))
+    console.log(JSON.stringify({ type: 'event', final: { text: 'not a final record' } }))
   `)
   const calls = () => fs.readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
   const read = task => JSON.parse(fs.readFileSync(path.join(cwd, task + '.json')))
@@ -82,11 +82,10 @@ test('a single patch carries model and system prompt without probing or modifyin
   assert.equal(fs.statSync(detail.patch).mode & 0o777, 0o600)
 })
 
-test('long prompts reach headless intact via stdin regardless of patch or permission mode', async t => {
+test('long prompts reach scheduled and classification workers intact via stdin', async t => {
   const { run, calls, bot, cwd } = fixture(t)
   const prompt = '--json\n"组内消息"\r\n' + '统计 📊 & | <任务> '.repeat(3500) + '\n尾\n'
   for (const result of [
-    await run({ prompt }),
     await runScheduledDsh({ ...bot, cwd, prompt }),
     await run({ prompt, systemPrompt: '归类', permissionMode: 'read-only' }),
   ]) {
@@ -94,7 +93,7 @@ test('long prompts reach headless intact via stdin regardless of patch or permis
     assert.equal(result.text.length, prompt.length)
     assert.equal(result.text, prompt)
   }
-  assert.equal(calls().length, 3)
+  assert.equal(calls().length, 2)
   for (const args of calls()) {
     assert.deepEqual(args.slice(-2), ['--', '-'])
     assert.ok(args.join(' ').length < 2048)
@@ -157,18 +156,14 @@ test('failed startup releases the lock and the next patch keeps no provider secr
   assert.doesNotMatch(fs.readFileSync(read('retry').patch, 'utf8'), /TEST_SECRET/)
 })
 
-test('scheduled tasks always load the built-in prompt plugin even with cmd-starter installed', async t => {
+test('scheduled tasks use the bundled prompt plugin without editing the headless profile', async t => {
   const { cwd, home, read, calls, bot } = fixture(t)
-  const dir = path.join(home, 'profiles/headless')
-  fs.mkdirSync(dir, { recursive: true })
-  const manifest = JSON.stringify({ dsh: { profile: { bundles: ['dsh-cmd-starter'] } } })
-  fs.writeFileSync(path.join(dir, 'package.json'), manifest)
   const result = await runScheduledDsh({ ...bot, cwd, prompt: 'monitor' })
   assert.equal(result.ok, true)
   assert.equal(calls().length, 1)
   assert.match(read('monitor').plugin, /headless-prompt\.js$/)
   assert.match(read('monitor').system, /定时任务执行规则/)
-  assert.equal(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'), manifest)
+  assert.equal(fs.existsSync(path.join(home,'profiles/headless')), false)
 })
 
 test('classification keeps its own rules and read-only permissions', async t => {
@@ -180,21 +175,12 @@ test('classification keeps its own rules and read-only permissions', async t => 
   assert.equal(read('classify').system, '仅归类')
 })
 
-test('a model-only patch does not inject any prompt plugin', async t => {
-  const { run, read, calls } = fixture(t)
-  const selection = { provider: 'test', model: 'flash' }
-  await run({ prompt: 'model', selection })
-  assert.equal(calls().length, 1)
-  assert.deepEqual(read('model').selection, selection)
-  assert.equal(read('model').plugin, undefined)
-})
-
-test('a plain task requires neither a probe nor a patch', async t => {
-  const { cwd, calls, read } = fixture(t)
-  const result = await runHeadless({ cwd, prompt: 'plain' })
-  assert.equal(result.ok, true)
-  assert.equal(calls().length, 1)
-  assert.equal(read('plain').patch, undefined)
+test('a worker cannot run without a task-specific system prompt', async t => {
+  const { run, home } = fixture(t)
+  for (const selection of [undefined, {provider:'test',model:'flash'}]) {
+    await assert.rejects(run({prompt:'task',selection}), /system prompt/)
+  }
+  assert.equal(fs.existsSync(path.join(home, 'calls')), false)
 })
 
 test('the worker plugin injects the prompt once on the main agent only', t => {

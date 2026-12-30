@@ -13,9 +13,9 @@ test('DingTalk C2C message maps to a private owner conversation', () => {
     text: { content: 'hello' }, sessionWebhook: 'https://example.test/webhook', robotCode: 'robot',
   })
   assert.equal(message.kind, 'private')
-  assert.equal(message.principal.isOwner, true)
-  assert.equal(message.metadata.dingScene, 'c2c')
-  assert.equal(message.metadata.replyTo, 'msg-1')
+  assert.deepEqual(message.principal, { id: 'staff-1', isOwner: true })
+  assert.equal('senderId' in message, false)
+  assert.equal(message.messageId, 'msg-1')
 })
 
 test('DingTalk group message maps to a group conversation', () => {
@@ -25,8 +25,8 @@ test('DingTalk group message maps to a group conversation', () => {
     text: { content: 'group hello' }, isInAtList: true, sessionWebhook: 'https://example.test/webhook',
   })
   assert.equal(message.kind, 'group')
-  assert.equal(message.principal.isOwner, false)
-  assert.equal(message.metadata.dingScene, 'group')
+  assert.deepEqual(message.principal, { id: 'staff-2', isOwner: false })
+  assert.equal(message.conversationId, 'cid-group')
 })
 
 test('DingTalk group reply mode mention ignores messages without an @', () => {
@@ -68,7 +68,7 @@ test('DingTalk send uses the inbound sessionWebhook', async () => {
   try {
     await qq.send({
       kind: 'private', conversationId: 'cid-1',
-      metadata: { sessionWebhook: 'https://example.test/webhook', senderStaffId: 'staff-1' },
+      principal: { id: 'staff-1' }, metadata: { sessionWebhook: 'https://example.test/webhook' },
     }, { text: 'reply' })
     assert.equal(requests[0].url, 'https://example.test/webhook')
     assert.equal(JSON.parse(requests[0].options.body).text.content, 'reply')

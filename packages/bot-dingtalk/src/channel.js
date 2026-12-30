@@ -1,11 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { DWClient, EventAck, TOPIC_ROBOT } from 'dingtalk-stream'
 
-function list(value) {
-  if (Array.isArray(value)) return value.map(String).map(x => x.trim()).filter(Boolean)
-  return String(value || '').split(',').map(x => x.trim()).filter(Boolean)
-}
-
 function parseContent(data) {
   return String(data?.text?.content || data?.content || '').trim()
 }
@@ -27,8 +22,8 @@ export class DingTalkChannel extends EventEmitter {
     this.clientId = String(clientId)
     this.clientSecret = String(clientSecret)
     this.robotCode = String(robotCode || '')
-    this.owners = new Set(list(owners))
-    this.privateGroups = new Set(list(privateGroups))
+    this.owners = new Set(Array.isArray(owners) ? owners : [])
+    this.privateGroups = new Set(Array.isArray(privateGroups) ? privateGroups : [])
     this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.debug = Boolean(debug)
     this.client = null
@@ -41,8 +36,8 @@ export class DingTalkChannel extends EventEmitter {
     this.clientId = String(clientId)
     this.clientSecret = String(clientSecret)
     this.robotCode = String(robotCode || '')
-    this.owners = new Set(list(owners))
-    this.privateGroups = new Set(list(privateGroups))
+    this.owners = new Set(Array.isArray(owners) ? owners : [])
+    this.privateGroups = new Set(Array.isArray(privateGroups) ? privateGroups : [])
     this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.token = ''
     this.tokenExpiresAt = 0
@@ -116,18 +111,14 @@ export class DingTalkChannel extends EventEmitter {
       channelId: this.id,
       conversationId,
       messageId,
-      senderId,
       kind: isGroup ? 'group' : 'private',
       text,
       principal: { id: senderId, isOwner: !isGroup && this.owners.has(senderId) },
       metadata: {
-        dingScene: isGroup ? 'group' : 'c2c',
-        senderStaffId: senderId,
         senderName: String(data.senderNick || ''),
         robotCode: String(data.robotCode || this.robotCode || ''),
         sessionWebhook: String(data.sessionWebhook || ''),
         conversationTitle: String(data.conversationTitle || ''),
-        replyTo: messageId,
       },
     }
   }
@@ -153,7 +144,7 @@ export class DingTalkChannel extends EventEmitter {
 
     if (webhook) {
       const at = conversation.kind === 'group' ? {
-        atUserIds: [conversation.metadata?.senderStaffId].filter(Boolean),
+        atUserIds: [conversation.principal.id],
         isAtAll: false,
       } : undefined
       try {
@@ -169,11 +160,11 @@ export class DingTalkChannel extends EventEmitter {
 
     const robotCode = String(conversation.metadata?.robotCode || this.robotCode || '')
     if (!robotCode) throw new Error('DingTalk robotCode is required for API send')
-    const scene = conversation.metadata?.dingScene || (conversation.kind === 'group' ? 'group' : 'c2c')
-    const endpoint = scene === 'group' ? 'groupMessages/send' : 'oToMessages/batchSend'
-    const target = scene === 'group'
+    const isGroup = conversation.kind === 'group'
+    const endpoint = isGroup ? 'groupMessages/send' : 'oToMessages/batchSend'
+    const target = isGroup
       ? { openConversationId: conversation.conversationId }
-      : { userIds: [conversation.metadata?.senderStaffId || conversation.conversationId] }
+      : { userIds: [conversation.principal.id] }
     await send(`https://api.dingtalk.com/v1.0/robot/${endpoint}`, (rich, content) => ({
       robotCode, ...target, msgKey: rich ? 'sampleMarkdown' : 'sampleText', msgParam: JSON.stringify(content),
     }))

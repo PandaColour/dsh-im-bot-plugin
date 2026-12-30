@@ -8,12 +8,12 @@ import { MemoryStore } from '../src/store.js'
 
 const answer = (text, more) => ({ action: Boolean(text), reply_text: text, continue: more })
 const result = value => ({ ok: true, text: typeof value === 'string' ? value : JSON.stringify(value) })
-const group = { channelId: 'lark', conversationId: 'g', messageId: 'one', kind: 'group', text: '帮我查一下', senderId: 'u' }
+const group = { channelId: 'lark', conversationId: 'g', messageId: 'one', kind: 'group', text: '帮我查一下', principal: {id:'u'} }
 
 function setup(t, responses, config = {}) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'im-rounds-'))
   const sent = [], turns = [], starts = []
-  const channel = { id: 'lark', group: { privateGroups: [] }, async send(_, p) { sent.push(p) } }
+  const channel = { id: 'lark', privateGroups: new Set(), async send(_, p) { sent.push(p) } }
   const session = (id, text) => {
     turns.push({ id, text })
     const response = responses[turns.length - 1]
@@ -68,12 +68,11 @@ test('ordinary group small talk ends immediately', async t => {
   assert.match(turns[0].text, /快速回复/)
 })
 
-for (const style of ['private', 'privateGroup', 'setGroup']) {
+for (const style of ['private', 'privateGroup']) {
   test(style + ' skips automatic promise and first-round hint, supports explicit silent continuation', async t => {
     const { bot, turns, channel, sent } = setup(t, [answer('正在处理'), answer('', true), answer('完成')])
     const incoming = { ...group, kind: style === 'private' ? 'private' : 'group' }
-    if (style === 'privateGroup') channel.group.privateGroups = ['g']
-    if (style === 'setGroup') { delete channel.group; channel.privateGroups = new Set(['g']) }
+    if (style === 'privateGroup') channel.privateGroups.add('g')
     await bot.handleIncoming(incoming)
     assert.equal(turns.length, 1)
     assert.equal(turns[0].text, incoming.text)
@@ -133,7 +132,7 @@ test('the configured business round cap stays between one and ten', async t => {
   await single.bot.handleIncoming(group)
   assert.equal(single.turns.length, 1)
   assert.equal(single.turns[0].text, group.text)
-  const many = setup(t, replies, { max_continue_rounds: 99 })
+  const many = setup(t, replies, { maxContinueRounds: 99 })
   await many.bot.handleIncoming(group)
   assert.equal(many.turns.length, 10)
   assert.match(many.turns[9].text, /最后一轮/)

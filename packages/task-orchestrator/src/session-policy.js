@@ -10,7 +10,7 @@ function validHours(value) {
 }
 
 function initialHours(config) {
-  const value = config.sessionGapHours ?? config.session_gap_hours
+  const value = config.session_gap_hours
   return validHours(value) ? value : 0
 }
 

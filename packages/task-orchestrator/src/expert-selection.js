@@ -38,6 +38,6 @@ export async function dshSelection(ctx, item, signal) {
     }
     return {route, permitted}
   }
-  const route = ctx.get('subagentModelSelection')?.defaultRoute?.()
+  const route = ctx.get('subagentModelSelection')?.defaultRoute()
   if (route) return {route: {provider:route.provider, model:route.model, reasoningEffort:undefined}}
 }

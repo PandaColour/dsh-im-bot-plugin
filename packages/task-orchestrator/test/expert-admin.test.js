@@ -18,17 +18,18 @@ const model = { provider:'p', model:'m', name:'演示', efforts:[{id:'high',name
 function setup(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'expert-admin-'))
   const models = {
+    main: { fallback: () => [] },
     current() { return {provider:'p', model:'m', reasoningEffort:'high'} },
     async catalog() { return { models:[model, {...model,provider:'p2'}] } },
   }
   const history = new ChatHistory(root)
   const hub = new TaskHub({ eventsRoot:path.join(root,'extensions'), store:new MemoryStore(),
-    history, runtime:{models}, workspaces:{} })
+    history, runtime:{models} })
   const channels = [
     {id:'lark',profile:'cli_a'}, {id:'wecom',corpId:'wx',agentId:'111'},
     {id:'dingtalk',clientId:'ding',robotCode:'bot'}, {id:'qq',appId:'qq-app'},
   ]
-  for (const channel of channels) hub.forChannel({ ...channel, owners:new Set(['admin']), running:false })
+  for (const channel of channels) hub.forChannel({ ...channel, owners:new Set(['admin']), running:false }, {root:path.join(root, channel.id)})
   const {channel, registry} = hub.channels.get('lark')
   let route
   registerExpertAdmin({ register(value) { route = value } }, hub)
@@ -58,8 +59,10 @@ test('configured but stopped bots have independent Web and private Owner views o
     const s = await request({channel})
     assert.equal(s.configured,true)
     assert.deepEqual(s.experts,[])
-    assert.equal(s.models[0].key,s.currentModel)
-    assert.equal(s.currentEffort,'high')
+    for (const kind of ['owner','other','group']) {
+      assert.deepEqual(s.primary[kind], {model:s.models[0].key, reasoningEffort:'high'})
+    }
+    assert.ok(!('currentModel' in s || 'currentEffort' in s))
     assert.ok(!JSON.stringify(s).includes('"provider"'))
     assert.equal((await save({ ...base,name:channel,model:s.models[1].key,reasoningEffort:'max' },channel)).ok,true)
     const item = hub.channels.get(channel).registry.list(owner)[0]
@@ -160,7 +163,7 @@ test('expert fallback lists can override, disable, or inherit without changing t
   assert.deepEqual((await request()).experts[0].fallback,[backup])
   assert.deepEqual(registry.read().audit.fallback,[{provider:'p2',model:'m',reasoningEffort:'max'}])
   const edit={action:'save',create:false,id:'audit'}
-  for(const fallback of [[backup,backup],[{...backup,reasoningEffort:'zzz'}],[{model:'inherit'}],['bad']]){
+  for(const fallback of [false,true,[backup,backup],[{...backup,reasoningEffort:'zzz'}],[{model:'inherit'}],['bad']]){
     assert.equal((await save({...edit,fallback})).ok,false)
   }
   assert.equal((await save({...edit,fallback:[]})).ok,true)

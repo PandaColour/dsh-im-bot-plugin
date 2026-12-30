@@ -12,10 +12,9 @@ function setup(t) {
   const history = new ChatHistory(root)
   const hub = new TaskHub({
     history, store: new MemoryStore(), runtime: {},
-    workspaces: { async remove() { return { removed: true } } },
   })
   const channel = { id: 'lark', profile: 'cli_test', async send() {} }
-  const bot = hub.forChannel(channel)
+  const bot = hub.forChannel(channel, { root })
   let route
   history.register({ register(value) { route = value } }, hub)
   assert.equal(route.auth, 'required')
@@ -34,7 +33,7 @@ const msg = (id, kind = 'private', isOwner = false) => ({
 })
 
 test('accepted commands and delivered replies are isolated by application, channel and identity', async t => {
-  const { bot, query, channel, hub } = setup(t)
+  const { bot, query, channel, hub, root } = setup(t)
   for (const input of [msg('1','private',true), msg('2'), msg('3','group',true), msg('3','group',true)]) {
     await bot.handleIncoming(input)
   }
@@ -47,7 +46,7 @@ test('accepted commands and delivered replies are isolated by application, chann
   assert.equal(data.messages[1].role, 'bot')
   assert(!JSON.stringify([threads,data]).includes('do-not-expose'))
   assert.equal(query({kind:'owner'}).threads.length, 1)
-  hub.forChannel({id:'qq',appId:'cli_test'})
+  hub.forChannel({id:'qq',appId:'cli_test'}, {root:path.join(root,'qq')})
   assert.deepEqual(query({channel:'qq',thread}).messages, [])
   channel.profile = 'cli_other'
   assert.deepEqual(query({thread}).messages, [])
@@ -117,4 +116,15 @@ test('conversation pagination includes each conversation once even with many mes
   const last = query({kind:'group',before:first.next})
   assert.deepEqual(last.threads.map(row=>row.peer),['chat2','chat1'])
   assert.equal(last.next,null)
+})
+
+test('branch context requires the recorded trigger sequence even for a matching message ID', t => {
+  const {history,channel} = setup(t)
+  const conversation = msg('trigger')
+  history.record(channel,conversation,'user',{text:'earlier',messageId:'other'})
+  const historySeq = history.record(channel,conversation,'user',{text:'target',messageId:'trigger'})
+  const task = {conversation,messageId:'trigger'}
+  assert.deepEqual(history.beforeTask(channel,task), [])
+  assert.deepEqual(history.beforeTask(channel,{...task,historySeq}).map(row=>row.text), ['earlier'])
+  assert.deepEqual(history.beforeTask(channel,{...task,historySeq:historySeq-1}), [])
 })

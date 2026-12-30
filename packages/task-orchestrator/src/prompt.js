@@ -38,12 +38,11 @@ function readTemplate(root, relative) {
   }
 }
 
-function readLocal(root, workspace, mode, name) {
+function readLocal(root, workspace, name) {
   if (!root || !workspace) return ''
   const relative = path.relative(root, workspace)
   if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
-    // Only an explicitly assigned Owner workspace may be external.
-    return mode === 'owner' ? readTemplate(workspace, name) : ''
+    return ''
   }
   return readTemplate(root, path.join(relative, name))
 }
@@ -61,10 +60,8 @@ export function promptMetadata({ metadata = {} }) {
 export function preparePrompt({ responseRoot, workspace, conversation, channel, taskOnly = false }) {
   const group = conversation.kind === 'group'
   const mode = group ? 'group' : isOwnerChat(channel, conversation) ? 'owner' : 'other'
-  const template = readTemplate(responseRoot, group ? 'group/system_prompt.md' : 'user/system_prompt.md')
-    || readTemplate(responseRoot, 'system_prompt.md')
-    || readLocal(responseRoot, workspace, mode, 'system_prompt.md') || DEFAULT
-  const personal = readLocal(responseRoot, workspace, mode, 'personal_prompt.md')
+  const template = readTemplate(responseRoot, group ? 'group/system_prompt.md' : 'user/system_prompt.md') || DEFAULT
+  const personal = readLocal(responseRoot, workspace, 'personal_prompt.md')
   const ownerGuide = mode === 'owner' && !taskOnly && responseRoot
     ? '私聊公共模板位于 ' + path.join(responseRoot, 'user/system_prompt.md')
       + '，群聊公共模板位于 ' + path.join(responseRoot, 'group/system_prompt.md')

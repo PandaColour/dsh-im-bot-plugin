@@ -41,7 +41,6 @@ function makeOrchestrator({ foregroundSeconds = 60, branch = null } = {}) {
   const store = new MemoryStore()
   const workspaces = new WorkspaceManager({
     root: '/tmp/dsh-im-bot-test',
-    mode: 'per_conversation',
   })
   const orchestrator = new TaskOrchestrator({
     channel,
@@ -59,9 +58,9 @@ const answer = text => JSON.stringify({ action: true, reply_text: text })
 const message = (text = 'hello', id = 'm1') => ({
   channelId: 'test',
   conversationId: 'chat-1',
+  kind: 'private',
   messageId: id,
   text,
-  senderId: 'user-1',
   principal: { id: 'user-1', isOwner: false },
 })
 
@@ -185,7 +184,7 @@ test('group removal cancels active tasks and deletes the group workspace', async
       async cancel(id) { this.canceled.push(id) },
     }
     const store = new MemoryStore()
-    const workspaces = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
+    const workspaces = new WorkspaceManager({ root: dir })
     const orchestrator = new TaskOrchestrator({
       channel, runtime, store, workspaces, config: { foregroundSeconds: 60, progressSeconds: 3600 },
     })
@@ -230,7 +229,7 @@ test('group reconcile removes only groups missing from the active chat list', as
     channel.id = 'lark'
     const runtime = { async cancel() {} }
     const store = new MemoryStore()
-    const workspaces = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
+    const workspaces = new WorkspaceManager({ root: dir })
     const orchestrator = new TaskOrchestrator({
       channel, runtime, store, workspaces, config: { foregroundSeconds: 60, progressSeconds: 3600 },
     })
@@ -291,4 +290,17 @@ test('context batches only queued adjacent messages of one sender and preserves 
   }
   await Promise.all(pending)
   assert.deepEqual(batches.slice(2),[['b'],['a4']])
+})
+
+test('invalid identities and cross-channel removal events cannot affect a bound conversation', async () => {
+  const {orchestrator,store} = makeOrchestrator()
+  const key = 'test:chat-1'
+  const binding = {...message(),key}
+  store.setConversation(key,binding)
+  await assert.rejects(orchestrator.handleIncoming({...message(),principal:undefined}), /principal/)
+  await assert.rejects(orchestrator.handleIncoming({...message(),kind:undefined}), /chat kind/)
+  await orchestrator.handleGroupRemoved({channelId:'test',conversationId:'chat-1'})
+  await orchestrator.handleGroupRemoved({channelId:'other',conversationId:'chat-1'})
+  assert.deepEqual(store.getConversation(key),binding)
+  await orchestrator.shutdown()
 })

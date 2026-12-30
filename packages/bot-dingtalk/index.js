@@ -1,4 +1,3 @@
-import os from 'node:os'
 import path from 'node:path'
 import { DingTalkChannel } from './src/channel.js'
 import { AdminServer, loadSettings, registerAdminRoutes } from '../task-orchestrator/src/admin.js'
@@ -7,20 +6,18 @@ import { WorkspaceManager } from '../task-orchestrator/src/workspace.js'
 export const name = 'dsh-bot-dingtalk'
 export const inject = ['tasks']
 
-export function apply(ctx, config = {}) {
-  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-  const root = config.root || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web')
+export function apply(ctx, { root }) {
   const settingsFile = path.join(root, 'bot-dingtalk.json')
   const defaults = {
-    responseRoot: config.responseRoot || path.join(root, 'dingtalk'),
-    appKey: config.appKey || '',
-    appSecret: config.appSecret || '',
-    robotCode: config.robotCode || '',
-    owners: config.owners || [],
-    privateGroups: config.privateGroups || [],
-    groupReplyOn: config.group?.replyOn || config.groupReplyOn || 'mention',
-    debug: Boolean(config.debug),
-    enabled: config.enabled !== false,
+    responseRoot: path.join(root, 'dingtalk'),
+    appKey: '',
+    appSecret: '',
+    robotCode: '',
+    owners: [],
+    privateGroups: [],
+    groupReplyOn: 'mention',
+    debug: false,
+    enabled: false,
   }
   let settings = loadSettings(settingsFile, defaults)
   let channel = null
@@ -33,12 +30,12 @@ export function apply(ctx, config = {}) {
       clientId: settings.appKey,
       clientSecret: settings.appSecret,
       robotCode: settings.robotCode,
-      owners: settings.owners || [],
-      privateGroups: settings.privateGroups || [],
-      replyOn: settings.groupReplyOn === 'all' ? 'all' : 'mention',
+      owners: settings.owners,
+      privateGroups: settings.privateGroups,
+      replyOn: settings.groupReplyOn,
       debug: settings.debug,
     })
-    orchestrator = ctx.tasks.forChannel(next, { root: settings.responseRoot, mode: 'per_conversation' })
+    orchestrator = ctx.tasks.forChannel(next, { root: settings.responseRoot })
     next.on('message', message => orchestrator.handleIncoming(message).catch(error => {
       console.error('[dsh-bot-dingtalk] handle message failed:', error)
     }))
@@ -48,7 +45,7 @@ export function apply(ctx, config = {}) {
   }
 
   channel = createChannel()
-  if (channel && settings.enabled !== false) channel.start().catch(error => console.error('[dsh-bot-dingtalk] start failed:', error))
+  if (channel && settings.enabled === true) channel.start().catch(error => console.error('[dsh-bot-dingtalk] start failed:', error))
 
   const admin = new AdminServer({
     file: settingsFile,
@@ -77,21 +74,21 @@ export function apply(ctx, config = {}) {
     onSave: async next => {
       settings = next
       if (orchestrator && next.responseRoot) {
-        orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot, mode: 'per_conversation' })
+        orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot })
       }
       if (!channel && next.appKey && next.appSecret) {
         channel = createChannel()
-        if (channel && next.enabled !== false) await channel.start()
+        if (channel && next.enabled === true) await channel.start()
       } else if (channel) {
         channel.applySettings({
           clientId: next.appKey,
           clientSecret: next.appSecret,
           robotCode: next.robotCode,
-          owners: Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean),
-          privateGroups: Array.isArray(next.privateGroups) ? next.privateGroups : String(next.privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
-          replyOn: next.groupReplyOn === 'all' ? 'all' : 'mention',
+          owners: next.owners,
+          privateGroups: next.privateGroups,
+          replyOn: next.groupReplyOn,
         })
-        if (next.enabled !== false) await channel.restart()
+        if (next.enabled === true) await channel.restart()
       }
     },
   })

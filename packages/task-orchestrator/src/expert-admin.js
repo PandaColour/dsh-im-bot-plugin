@@ -1,5 +1,5 @@
-import { ExpertConflict, modelKey, readTools } from './experts.js'
-import { describeModel, publicModel } from './model-routes.js'
+import { ExpertConflict, readTools } from './experts.js'
+import { describeModel, modelKey, publicModel } from './model-routes.js'
 import { readSkill, validId } from './expert-files.js'
 
 const platforms = ['lark','wecom','dingtalk','qq']
@@ -45,7 +45,7 @@ function describe(id, role) {
     instructions:role.instructions || '', useSkill:Boolean(role.skill),
     owner:access.owner !== false, users:access.users || [], groups:access.groups || [],
     tools:role.tools ?? readTools, keywords:role.keywords || [],
-    fallback:Array.isArray(role.fallback) ? role.fallback.map(describeModel) : role.fallback ?? 'inherit',
+    fallback:role.fallback?.map(describeModel) ?? 'inherit',
     model:model === 'inherit' ? model : modelKey(model), modelName:model.model || '',
     reasoningEffort:model.reasoningEffort ?? role.reasoningEffort ?? '',
   }
@@ -68,14 +68,13 @@ async function readAdmin(hub, registry, params) {
   } catch { modelError = '模型目录暂不可用，仍可编辑其他设置' }
   if (registry.account !== account || bound(hub,channel.id) !== registry) throw new ExpertConflict()
   const { version, entries } = registry.snapshot()
-  const main = registry.models.current(channel.id) ?? web
   const target = params.has('thread') ? resolveTarget(hub,channel,params.get('thread')) : undefined
   return {
     configured:true, version, experts:Object.entries(entries).map(([id,role]) => describe(id,role)),
     primary:Object.fromEntries(['owner','other','group'].map(kind=>[kind,
       describeModel(registry.models.current(channel.id,kind) ?? web)])),
-    fallback:(registry.models.main?.fallback(channel.id) || []).map(describeModel),
-    models, modelError, currentModel:main ? modelKey(main) : '', currentEffort:main?.reasoningEffort || '',
+    fallback:registry.models.main.fallback(channel.id).map(describeModel),
+    models, modelError,
     targets:hub.history.expertTargets(channel), target,
   }
 }

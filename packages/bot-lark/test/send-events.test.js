@@ -56,7 +56,7 @@ test('emits recalled and group events', () => {
   })
   assert.equal(events[0][0], 'recalled')
   assert.equal(events[0][1].messageId, 'om_1')
-  assert.equal(events[1][0], 'added')
+  assert.deepEqual(events[1], ['added', {channelId:'lark', conversationId:'oc_1'}])
 })
 
 test('member events only notify the script, bot removal and disband still trigger group cleanup', async () => {
@@ -64,7 +64,7 @@ test('member events only notify the script, bot removal and disband still trigge
   const events = []
   const removed = []
   channel.on('group_event', event => events.push(event))
-  channel.on('group_removed', event => removed.push(event.type))
+  channel.on('group_removed', event => removed.push(event))
   for (const action of ['added', 'deleted']) {
     await channel._dispatch({
       header: { event_id: action, event_type: 'im.chat.member.user.' + action + '_v1', token: 'secret' },
@@ -84,7 +84,10 @@ test('member events only notify the script, bot removal and disband still trigge
   assert.deepEqual(events.slice(2).map(e => [e.type, e.subject]), [
     ['group_join', 'bot'], ['group_leave', 'bot'], ['group_disband', 'group'],
   ])
-  assert.deepEqual(removed, ['im.chat.member.bot.deleted_v1', 'im.chat.disbanded_v1'])
+  assert.deepEqual(removed, [
+    { channelId:'lark', conversationId:'team', type:'im.chat.member.bot.deleted_v1' },
+    { channelId:'lark', conversationId:'team', type:'im.chat.disbanded_v1' },
+  ])
 })
 
 test('branch replies keep the trigger id, Markdown and stdin, falling back once on recall only', async () => {

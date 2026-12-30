@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { TaskOrchestrator } from '../src/orchestrator.js'
+import { preparePrompt } from '../src/prompt.js'
 import { MemoryStore } from '../src/store.js'
 import { WorkspaceManager } from '../src/workspace.js'
 
@@ -27,19 +28,18 @@ test('agent handoff restores A on completion without a concurrent chat', async (
       calls.push({ input, ...d })
       return Promise.resolve({ sessionId: input.sessionId || 'session-A', result: d.promise, cancel() {} })
     },
-    getSession() { return {} },
     async cancel() {},
   }
   const branch = { available: true, async fork() { return 'session-B' } }
   const store = new MemoryStore()
   const orchestrator = new TaskOrchestrator({
     channel, runtime, store, branch,
-    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-test', mode: 'per_conversation' }),
+    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-test' }),
     config: { foregroundSeconds: 60, progressSeconds: 3600 },
   })
   const pending = orchestrator.handleIncoming({
-    channelId: 'test', conversationId: 'chat', messageId: 'm1', text: 'slow',
-    senderId: 'u', principal: { id: 'u', isOwner: false },
+    channelId: 'test', conversationId: 'chat', kind:'private', messageId: 'm1', text: 'slow',
+    principal: { id: 'u', isOwner: false },
   })
   await waitFor(() => calls.length === 1)
   const result = await orchestrator.forkForSession('session-A', { alias: 'long', trigger: 'agent' })
@@ -66,7 +66,6 @@ test('branch fork limit returns activated=false without failing A', async () => 
       const d = deferred(); calls.push({ input, ...d })
       return Promise.resolve({ sessionId: 'session-A', result: d.promise, cancel() {} })
     },
-    getSession() { return {} },
     async cancel() {},
   }
   const store = new MemoryStore()
@@ -79,12 +78,12 @@ test('branch fork limit returns activated=false without failing A', async () => 
   const branch = { available: true, async fork() { throw new Error('should not fork') } }
   const orchestrator = new TaskOrchestrator({
     channel, runtime, store, branch,
-    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-limit-test', mode: 'per_conversation' }),
+    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-limit-test' }),
     config: { foregroundSeconds: 60, progressSeconds: 3600 },
   })
   const pending = orchestrator.handleIncoming({
-    channelId: 'test', conversationId: 'chat', messageId: 'm2', text: 'x',
-    senderId: 'u', principal: { id: 'u', isOwner: false },
+    channelId: 'test', conversationId: 'chat', kind:'private', messageId: 'm2', text: 'x',
+    principal: { id: 'u', isOwner: false },
   })
   await waitFor(() => calls.length === 1)
   const result = await orchestrator.forkForSession('session-A', { trigger: 'agent' })
@@ -106,7 +105,6 @@ test('concurrent agent fork and timeout handoff just once without copying', asyn
       const d = deferred(); calls.push({ input, ...d })
       return Promise.resolve({ sessionId: 'session-A', result: d.promise, cancel() {} })
     },
-    getSession() { return {} },
     async cancel() {},
   }
   const branch = {
@@ -115,12 +113,12 @@ test('concurrent agent fork and timeout handoff just once without copying', asyn
   }
   const orchestrator = new TaskOrchestrator({
     channel, runtime, store: new MemoryStore(), branch,
-    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-race-test', mode: 'per_conversation' }),
+    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-race-test' }),
     config: { foregroundSeconds: 0.01, progressSeconds: 3600 },
   })
   const pending = orchestrator.handleIncoming({
-    channelId: 'test', conversationId: 'chat', messageId: 'm-race', text: 'slow',
-    senderId: 'u', principal: { id: 'u', isOwner: false },
+    channelId: 'test', conversationId: 'chat', kind:'private', messageId: 'm-race', text: 'slow',
+    principal: { id: 'u', isOwner: false },
   })
   await waitFor(() => calls.length === 1)
   const results = await Promise.all([
@@ -144,20 +142,18 @@ test('first turn without a completed turn clears the binding and creates B next 
       const d = deferred(); calls.push({ input, ...d })
       return Promise.resolve({ sessionId: 'session-A', result: d.promise, cancel() {} })
     },
-    hasCompletedTurn() { return false },
-    getSession() { return {} },
     async cancel() {},
   }
   const branch = { available: true, async fork() { forks += 1; return 'should-not-be-used' } }
   const store = new MemoryStore()
   const orchestrator = new TaskOrchestrator({
     channel, runtime, store, branch,
-    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-first-turn', mode: 'per_conversation' }),
+    workspaces: new WorkspaceManager({ root: '/tmp/dsh-branch-first-turn' }),
     config: { foregroundSeconds: 0.01, progressSeconds: 3600 },
   })
   const pending = orchestrator.handleIncoming({
-    channelId: 'test', conversationId: 'chat', messageId: 'm-first', text: 'first long task',
-    senderId: 'u', principal: { id: 'u', isOwner: false },
+    channelId: 'test', conversationId: 'chat', kind:'private', messageId: 'm-first', text: 'first long task',
+    principal: { id: 'u', isOwner: false },
   })
   await waitFor(() => calls.length === 1)
   await new Promise(resolve => setTimeout(resolve, 30))
@@ -185,16 +181,15 @@ for (const first of [false, true]) {
         jobs.push(job)
         return { sessionId: job.sessionId, result: job.promise }
       },
-      hasCompletedTurn: () => !first,
       async cancel(id) { jobs.find(job => job.sessionId === id).resolve({ ok: false, error: 'canceled' }) },
     }
     const bot = new TaskOrchestrator({
-      runtime, store, branch: { available: true, fork: async () => 'B' },
+      runtime, store, branch: { available: true, fork: async () => first ? '' : 'B' },
       channel: { id: 'test', async send(_, p) { sent.push(p.text) } },
       workspaces: { ensure: async () => '/tmp' },
     })
     t.after(() => bot.shutdown())
-    const incoming = { channelId: 'test', conversationId: 'chat', senderId: 'u' }
+    const incoming = { channelId: 'test', conversationId: 'chat', principal: {id:'u'}, kind:'private' }
     const a = bot.handleIncoming({ ...incoming, messageId: 'a', text: 'long' })
     await waitFor(() => jobs.length === 1)
     const branch = await bot.forkForSession('s0')
@@ -223,7 +218,6 @@ test('removal cancels the live first-turn branch without retrying into a deleted
       jobs.push(job)
       return { sessionId: 'group-' + jobs.length, result: job.promise }
     },
-    hasCompletedTurn: () => false,
     async cancel() { jobs[0].resolve({ ok: false, error: 'canceled' }) },
   }
   const bot = new TaskOrchestrator({
@@ -232,7 +226,7 @@ test('removal cancels the live first-turn branch without retrying into a deleted
     workspaces: { ensure: async () => '/tmp', remove: async () => ({ removed: true }) },
   })
   t.after(() => bot.shutdown())
-  const incoming = { channelId: 'test', conversationId: 'team', kind: 'group', messageId: 'a', text: 'slow' }
+  const incoming = { channelId: 'test', conversationId: 'team', kind: 'group', principal: {id:'u'}, messageId: 'a', text: 'slow' }
   const pending = bot.handleIncoming(incoming)
   await waitFor(() => jobs.length === 1)
   await bot.forkForSession('group-1')
@@ -267,7 +261,9 @@ test('restart retires orphan branches once for the matching bot, never live or f
 function handoffFixture(t, binding = {}) {
   const store = new MemoryStore()
   const key = 'test:chat'
-  store.setConversation(key, {key, ...binding})
+  const conversation = {key,channelId:'test',conversationId:'chat',kind:binding.kind ?? 'private',principal:{id:'u',isOwner:false}}
+  const template = preparePrompt({conversation,workspace:'/tmp',channel:{id:'test'}})
+  store.setConversation(key, {...conversation,workspace:'/tmp',templateHash:template.hash,...binding})
   const calls = [], sources = []
   let now = 100_000
   const bot = new TaskOrchestrator({
@@ -280,12 +276,11 @@ function handoffFixture(t, binding = {}) {
         calls.push(call)
         return {sessionId:call.sessionId, result:call.promise}
       },
-      hasCompletedTurn: () => true,
     },
     branch: {available:true, async fork({sourceSessionId}) { sources.push(sourceSessionId); return 'child' }},
   })
   t.after(()=>bot.shutdown())
-  const send = messageId => bot.handleIncoming({channelId:'test',conversationId:'chat',messageId,senderId:'u',text:'task'})
+  const send = messageId => bot.handleIncoming({...conversation,messageId,text:'task'})
   const done = i => calls[i].resolve({ok:true,text:'{"action":true,"reply_text":"done"}'})
   return {bot, calls, send, sources, done, binding:()=>store.getConversation(key), at:ms=>{now=ms}}
 }
@@ -317,15 +312,27 @@ test('idle rotation is opt-in, reuses until the exact gap and only releases repl
   assert.deepEqual(released, ['original'])
 })
 
-test('missing activity only expires a legacy session when a gap is enabled', async t => {
+test('a session interrupted before its first result has no activity time', async t => {
   for (const enabled of [false, true]) {
-    const {bot, calls, send, done} = handoffFixture(t, {sessionId:'legacy'})
-    if (enabled) bot.config.sessionGapHours = 3
+    const {bot, calls, send, done} = handoffFixture(t, {sessionId:'unfinished'})
+    if (enabled) bot.config.session_gap_hours = 3
     const task = send('m')
     await waitFor(() => calls.length === 1)
     done(0)
     await task
-    assert.equal(calls[0].sessionId !== 'legacy', enabled)
+    assert.equal(calls[0].sessionId !== 'unfinished', enabled)
+  }
+})
+
+test('an incomplete binding cannot resume another bot or identity', async t => {
+  for (const missing of ['templateHash','workspace','kind','principal','account']) {
+    const f = handoffFixture(t, {sessionId:'unverified', [missing]:undefined})
+    if (missing === 'account') f.bot.registry = { account:'active', list:()=>[], isOwner:()=>false }
+    const task = f.send('first')
+    await waitFor(()=>f.calls.length === 1)
+    f.done(0)
+    await task
+    assert.notEqual(f.calls[0].sessionId, 'unverified', missing)
   }
 })
 
@@ -353,7 +360,7 @@ test('restoring an unclaimed session measures idle time from background completi
 
 test('branch handoff replaces stale fork metadata and records activity before releasing the lane', async t=>{
   const {bot, calls, send, sources, done, binding, at}=handoffFixture(t,{
-    sessionId:'expired',templateHash:'outdated',lastActiveMs:1,forkMode:'new_session',
+    sessionId:'expired',templateHash:'outdated',lastActiveMs:1,
   })
   const pending=send('first')
   await waitFor(()=>calls.length===1)
@@ -368,7 +375,6 @@ test('branch handoff replaces stale fork metadata and records activity before re
   assert.equal(child.sessionId,'')
   assert.equal(child.lastActiveMs,400_000)
   assert.equal(child.forkedFrom,undefined)
-  assert.equal(child.forkMode,undefined)
   assert.notEqual(child.templateHash,'outdated')
   const next=send('next')
   await waitFor(()=>calls.length===2)
@@ -430,9 +436,8 @@ async function promote(f, index=0) {
 }
 
 test('no boundary, rejected copy and source ID reuse all create a new B even for resumed A', async t => {
-  for (const why of ['no-turn','throw','source','empty','unavailable']) {
+  for (const why of ['throw','source','empty','unavailable']) {
     const f = handoffFixture(t, {sessionId:'old'})
-    f.bot.runtime.hasCompletedTurn = () => why !== 'no-turn'
     if (why === 'unavailable') f.bot.branch.available = false
     let attempts = 0
     f.bot.branch.fork = async () => {
@@ -445,7 +450,7 @@ test('no boundary, rejected copy and source ID reuse all create a new B even for
     const next = f.send('next')
     await waitFor(() => f.calls.length === 2)
     assert.equal(f.calls[1].sessionId, 'live-1')
-    assert.equal(attempts, ['no-turn','unavailable'].includes(why) ? 0 : 1)
+    assert.equal(attempts, why === 'unavailable' ? 0 : 1)
     assert.equal(job.forkMode,'new_session')
     f.done(0)
     f.done(1)
@@ -480,7 +485,7 @@ test('only the most recent pending branch can restore, commands and duplicate me
   const f = handoffFixture(t)
   const a = await promote(f)
   await f.send('long-0')
-  await f.bot.handleIncoming({channelId:'test',conversationId:'chat',messageId:'cmd',text:'/status'})
+  await f.bot.handleIncoming({channelId:'test',conversationId:'chat',kind:'private',principal:{id:'u'},messageId:'cmd',text:'/status'})
   assert.equal(f.binding().pendingBranchJobId,a.id)
   const b = await promote(f,1)
   f.done(0)
@@ -582,7 +587,7 @@ test('a background completion during the next context lookup is visible before t
 })
 
 test('group removal while copying releases the unused child without starting or restoring any session', async t => {
-  const f = handoffFixture(t)
+  const f = handoffFixture(t, {kind:'group'})
   const copy = deferred()
   const released = []
   f.bot.runtime.releaseSession = id => released.push(id)

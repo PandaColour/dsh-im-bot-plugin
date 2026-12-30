@@ -1,20 +1,20 @@
 # Lark bot
 
-Installs the Lark channel and the shared task orchestrator.
+The Lark channel runs inside the shared `dsh-im` plugin.
 
 ## Setup
 
 1. Create an internal Lark app with the bot capability.
 2. Enable message and group event subscriptions.
-3. Configure `profile` and `owners` in the plugin row.
-4. Start the DSH Host.
+3. In IM机器人 → Lark / 飞书 → 管理, save the app credentials and Owner identities.
+4. Start the bot from that page. The plugin manages its lark-cli profile.
 
 The task orchestrator creates a workspace per conversation under its configured
-`workspace.root` on the first message.
+`responseRoot` on the first message.
 
-`group.replyOn` is `mention` by default (reply only when the bot is @
+`groupReplyOn` is `mention` by default (reply only when the bot is @
 mentioned) and can be set to `all` (reply to every group message). Groups in
-`group.privateGroups` never require an @ mention.
+`privateGroups` never require an @ mention.
 
 ## Commands
 

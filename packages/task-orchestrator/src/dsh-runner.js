@@ -9,8 +9,7 @@ function parseNdjson(text) {
     if (!line.trim()) continue
     try {
       const event = JSON.parse(line)
-      if (event.type === 'final') final = event.final ?? event
-      else if (event.final) final = event.final
+      if (event.type === 'final' && typeof event.text === 'string') final = event
     } catch {}
   }
   return final
@@ -18,7 +17,7 @@ function parseNdjson(text) {
 
 export async function runHeadless(options = {}) {
   const {router,selection,backups,timeoutMs = 30*60*1000} = options
-  if (!router || !selection || !options.systemPrompt) return runOnce(options)
+  if (!router || !selection) return runOnce(options)
   const routes = candidates(selection,backups)
   const deadline = Date.now() + timeoutMs
   let choice = await router.pick(routes)
@@ -45,27 +44,24 @@ export async function runHeadless(options = {}) {
 async function runOnce({
   cwd, responseRoot, conversationId,
   prompt,
-  systemPrompt = '',
+  systemPrompt,
   permissionMode = 'workspace-write',
   timeoutMs = 30 * 60 * 1000,
   onChild = null, selection, profile = 'web', monitor = false, resume,
 } = {}) {
   const cli = process.env.DSH_BIN || process.argv[1] || 'dsh'
-  const env = { ...process.env, DSH_PROFILE: 'headless' }
+  const env = { ...process.env, DSH_PROFILE: 'headless', DSH_IM_READY_FD: '3' }
   delete env.DSH_PROFILE_DIR
+  const state = await prepareWorker({ cwd, responseRoot, conversationId, profile, selection, systemPrompt, monitor })
   const args = [
-    '--profile', 'headless', '--json',
+    '--profile', 'headless', '--patch', state.patch, '--json',
     '--permission-mode', permissionMode,
     '--approval-policy', 'never',
     ...(resume ? ['--session-id',resume] : []),
     '--', '-',
   ]
-  if (!systemPrompt && !selection) return spawnHeadless()
-
-  const state = await prepareWorker({ cwd, responseRoot, conversationId, profile, selection, systemPrompt, monitor })
   let result
   try {
-    args.splice(2, 0, '--patch', state.patch)
     const loaded = Promise.withResolvers()
     result = spawnHeadless(loaded.resolve)
     // Reuse the paths only after the agent plugin took its in-memory copy.
@@ -81,22 +77,16 @@ async function runOnce({
       let stdout = ''
       let stderr = ''
       let done = false
-      const stdio = ['pipe', 'pipe', 'pipe']
-      if (systemPrompt) {
-        stdio.push('pipe')
-        env.DSH_IM_READY_FD = '3'
-      }
+      const stdio = ['pipe', 'pipe', 'pipe', 'pipe']
       let telemetry = ''
       if (monitor) {
         stdio.push('pipe')
         env.DSH_IM_ROUTE_FD = '4'
       }
       const child = spawn(process.execPath, [cli, ...args], { cwd, env, stdio, windowsHide: true })
-      if (systemPrompt) {
-        const ready = child.stdio[3]
-        ready?.once('data', chunk => { if (chunk.toString() === 'ready') loaded() })
-        ready?.on('error', () => {}) // Failed startup falls back to child exit.
-      }
+      const ready = child.stdio[3]
+      ready?.once('data', chunk => { if (chunk.toString() === 'ready') loaded() })
+      ready?.on('error', () => {}) // Failed startup falls back to child exit.
       if (monitor) {
         child.stdio[4].on('data', data => { if (telemetry.length < 4096) telemetry += data })
         child.stdio[4].on('error', () => {})

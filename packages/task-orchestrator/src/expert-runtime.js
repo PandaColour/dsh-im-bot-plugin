@@ -1,6 +1,6 @@
-import { candidates, sameModel, ModelRoutes, notice, onModelFailure } from './model-routes.js'
+import { candidates, digest, sameModel, notice, onModelFailure } from './model-routes.js'
 import { randomUUID } from 'node:crypto'
-import { digest, fileTools, nativeDelegation, readTools } from './experts.js'
+import { fileTools, nativeDelegation, readTools } from './experts.js'
 import { expertPrompt, registerExperts, requestedExperts } from './expert-tools.js'
 import { protectExpert } from './expert-guard.js'
 import { allowedModels, automatic, dshSelection } from './expert-selection.js'
@@ -10,7 +10,7 @@ const active = task => ['running', 'background'].includes(task.status)
 // '@' cannot occur in a configured ID. The role exists only during delegation,
 // never in the expert registry, grants, or cross-request resume history.
 const general = {
-  id: '@general', name: '通用子智能体', model: 'inherit', fallback: false, tools: fileTools,
+  id: '@general', name: '通用子智能体', model: 'inherit', fallback: [], tools: fileTools,
   instructions: '只处理主 Agent 交付的本次任务。使用所给资料和本会话工作区文件。需要额外的数据或工具时向主 Agent 说明。',
 }
 const receipts = reports => '专家已经执行。仅汇总以下回执和阻塞项，不重复委派。\n' + JSON.stringify(reports)
@@ -23,7 +23,6 @@ const summaryOf = result => (result.output || []).filter(b => b.type === 'text')
 export class ExpertRuntime {
   constructor(ctx, hub) {
     this.ctx = ctx
-    this.routes = new ModelRoutes(ctx)
     this.hub = hub
     this.children = new Map()
     this.parents = new WeakMap()
@@ -51,7 +50,7 @@ export class ExpertRuntime {
     })
     onModelFailure(ctx, ({agent, failure, provider}) => {
       const run = this.children.get(agent?.id)
-      if (run && (!provider || provider === run.provider)) run.failure = failure
+      if (run && provider === run.provider) run.failure = failure
     })
     ctx.on('subagent/end', info => {
       const run = this.children.get(info.id)
@@ -172,19 +171,16 @@ export class ExpertRuntime {
     }
     const inherited = role.model === 'inherit' && !selection
     const current = parent.model?.current?.()
-    const router = registry.models?.routes ?? this.routes
+    const router = registry.models.routes
     const main = task._modelPlan
     const primary = inherited ? { ...current, ...(role.reasoningEffort ? {reasoningEffort:role.reasoningEffort} : {}) }
       : selection?.route ?? role.model
     let backups = role.fallback
     if (backups === 'inherit') {
-      const shared = main?.backups ?? registry.models?.main?.fallback(task.conversation.channelId) ?? []
-      backups = role.model === 'inherit' && main ? main.routes.slice(main.choice.index+1) : shared
-    } else if (typeof backups === 'boolean') {
-      // Preserve the original explicit "retry with parent" option, including a strength-only override.
-      backups = backups && (!inherited || role.reasoningEffort) ? [current] : []
+      backups = role.model === 'inherit' && main ? main.routes.slice(main.choice.index+1)
+        : main?.backups ?? registry.models.main.fallback(task.conversation.channelId)
     }
-    const routeList = role.fallback === true ? [primary,...backups] : candidates(primary,backups)
+    const routeList = candidates(primary,backups)
     if (!routeList.length) routeList.push(primary)
     const routes = routeList.map((r, index) => !(index === 0 && selection) && sameModel(r,current) && !r.reasoningEffort && current.reasoningEffort
       ? {...r,reasoningEffort:current.reasoningEffort} : r)
@@ -224,7 +220,7 @@ export class ExpertRuntime {
       while (choice) {
         run.provider = choice.selection?.provider
         fallback = choice.index > 0
-        const model = fallback && role.fallback === true ? undefined : !fallback && inherited
+        const model = !fallback && inherited
           ? (role.reasoningEffort ? {reasoningEffort:role.reasoningEffort} : undefined) : choice.selection
         const child = !fallback && resume || undefined
         try {

@@ -53,27 +53,7 @@ function lastCompletedBoundary(events) {
   return undefined
 }
 
-/**
- * DSH 0.3 requires every new/resumed Agent to name a provider and model.
- * Fall back to the profile default when there is no IM selection.
- */
-function defaultAgentOptions(ctx) {
-  let selection
-  try { selection = ctx.get?.('agentDefaultModel')?.currentSelection?.() } catch { selection = undefined }
-  if (!selection?.provider || !selection?.model) return undefined
-  return {
-    provider: selection.provider,
-    model: selection.model,
-    ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
-  }
-}
-
-/**
- * DSH 0.3 builds each Agent's tool surface from its agent preset (bash, fs,
- * web, skills, ...). Without mounting one, the IM Agent only sees Host-level
- * rows (worktree) and cannot do anything. Reuse the profile default preset;
- * for an existing session reuse the preset recorded in its log.
- */
+// Tools belong to this Agent's preset. Preserve the recorded preset on resume and fork.
 async function mountAgentPreset(ctx, agentCtx, presetId) {
   const presets = ctx.get?.('agentPresets')
   if (!presets) return undefined
@@ -117,11 +97,9 @@ export class DshAgentRuntime {
     this.logger = logger
     this.handles = new Map()
     this.active = new Map()
-    this.watchers = new Map()
-    this.watcherTexts = new Map()
     this.disposers = []
     this.routing = new Map()
-    if (models?.routes) this.disposers.push(...onModelFailure(ctx, info => {
+    if (models?.routes) this.disposers.push(onModelFailure(ctx, info => {
       const turn = this.active.get(info.agent?.id)
       if (turn?.selection && info.provider === turn.selection.provider) {
         turn.failure = { step:info.step, error:info.failure }
@@ -182,7 +160,7 @@ export class DshAgentRuntime {
       if (!fresh && sessionId) {
         handle = await this.ctx.agents.resume({
           resumeSessionId: id,
-          agentOptions: selection ?? defaultAgentOptions(this.ctx),
+          agentOptions: selection,
           setup: async (agentCtx, agent) => {
             this.setupIm(agentCtx, id)
             await mountAgentPreset(this.ctx, agentCtx, recordedPreset(this.ctx, agent?.session))
@@ -193,7 +171,7 @@ export class DshAgentRuntime {
         handle = await this.ctx.agents.create({
           sessionId: id,
           meta: { cwd: workspace, ...(agentPreset === undefined ? {} : { agentPreset }) },
-          agentOptions: selection ?? defaultAgentOptions(this.ctx),
+          agentOptions: selection,
           setup: async agentCtx => {
             this.setupIm(agentCtx, id)
             await mountAgentPreset(this.ctx, agentCtx, agentPreset)
@@ -205,23 +183,13 @@ export class DshAgentRuntime {
     return id
   }
 
-  getSession(sessionId) {
-    return this.handles.get(String(sessionId || ''))?.agent?.session || null
-  }
-
-  hasCompletedTurn(sessionId) {
-    const source = this.getSession(sessionId)
-    if (!source) return false
-    return source.snapshotEvents().some(event => event?.type === 'turn/end')
-  }
-
   /**
    * Copy the observed persisted complete-turn prefix into a new IM Agent.
    * Agent creation owns the child data, including cleanup on setup failure;
    * this runtime owns its observation and per-child identity/template bindings.
    */
   async forkSession({ sourceSessionId, workspace }) {
-    const source = this.getSession(sourceSessionId)
+    const source = this.handles.get(sourceSessionId)?.agent.session
     if (!source) throw new Error('source session is not live')
     const agents = this.ctx.agents
     const createFromData = agents.createFromData.bind(agents)
@@ -235,7 +203,8 @@ export class DshAgentRuntime {
       const end = Math.min(observation.cursor + 1, observation.persistedEventCount ?? observation.cursor + 1)
       const events = await observation.data.readEvents(0, end)
       const boundary = lastCompletedBoundary(events)
-      if (boundary === undefined) throw new Error('source session has no completed turn to fork')
+      // First turn is still running. Leave it in the background and start the next chat fresh.
+      if (boundary === undefined) return ''
       const cwd = workspace || observation.header.cwd
       const conversation = this.bindings.get(sourceSessionId)
       if (conversation) this.bindings.set(childId, { ...conversation, workspace: cwd })
@@ -244,9 +213,7 @@ export class DshAgentRuntime {
       const { selection } = this.backgroundOptions(conversation?.channelId, conversation)
       const agentPreset = recordedPreset(this.ctx, source) ?? await resolveDefaultPreset(this.ctx)
       const options = {
-        // Required by DSH 0.3; DSH 0.4 also accepts the create mode.
-        mode: 'create',
-        agentOptions: selection ?? defaultAgentOptions(this.ctx),
+        agentOptions: selection,
         setup: async agentCtx => {
           this.setupIm(agentCtx, childId)
           await mountAgentPreset(this.ctx, agentCtx, agentPreset)
@@ -265,20 +232,6 @@ export class DshAgentRuntime {
       throw error
     } finally {
       observation[Symbol.dispose]()
-    }
-  }
-
-  watchSession(sessionId, callback) {
-    const id = String(sessionId || '')
-    if (!id) throw new Error('sessionId is required')
-    const list = this.watchers.get(id) || new Set()
-    list.add(callback)
-    this.watchers.set(id, list)
-    return () => {
-      const current = this.watchers.get(id)
-      if (!current) return
-      current.delete(callback)
-      if (!current.size) this.watchers.delete(id)
     }
   }
 
@@ -387,7 +340,7 @@ export class DshAgentRuntime {
   }
 
   async releaseSession(id) {
-    if (this.active.has(id) || this.watchers.has(id)) return
+    if (this.active.has(id)) return
     const handle = this.handles.get(id)
     if (!handle) return
     this.handles.delete(id)
@@ -409,54 +362,36 @@ export class DshAgentRuntime {
     for (const plan of this.routing.values()) plan.cancelled = true
     this.routing.clear()
     this.active.clear()
-    this.watchers.clear()
-    this.watcherTexts.clear()
   }
 
   _onSessionEvent(session, event) {
     const id = session?.id
     if (!id) return
     const active = this.active.get(id)
-    if (active?.waiting) return
-    if (active?.plan && (event?.type === 'tool/result' ||
+    if (!active || active.waiting) return
+    if (active.plan && (event?.type === 'tool/result' ||
         event?.data?.message?.content?.some?.(b=>b.type === 'tool-call'))) active.plan.usedTools = true
     if (event?.type === 'assistant/message') {
       const text = textOfMessage(event.data?.message)
-      if (!text.trim()) return
-      if (active) active.texts.push(text)
-      else if (this.watchers.has(id)) {
-        const texts = this.watcherTexts.get(id) || []
-        texts.push(text)
-        this.watcherTexts.set(id, texts)
-      }
+      if (text.trim()) active.texts.push(text)
       return
     }
     if (event?.type !== 'turn/end') return
-    if (active) {
-      this.active.delete(id)
-      const reason = event.data?.reason
-      if (reason?.kind === 'error') {
-        active.resolve({
-          ok: false, text: '', error: reason.error?.message || 'model request failed',
-          code: reason.error?.code || 'UNKNOWN',
-        })
-        return
-      }
-      if (reason?.kind === 'max-tokens') {
-        active.resolve({ ok: false, text: '', error: 'output token limit reached', code: 'MAX_TOKENS' })
-        return
-      }
-      const text = active.texts.join('\n').trim()
-      if (text) active.resolve({ ok: true, text })
-      else active.resolve({ ok: false, text: '', error: 'empty assistant response' })
+    this.active.delete(id)
+    const reason = event.data?.reason
+    if (reason?.kind === 'error') {
+      active.resolve({
+        ok: false, text: '', error: reason.error?.message || 'model request failed',
+        code: reason.error?.code || 'UNKNOWN',
+      })
       return
     }
-    const watchers = this.watchers.get(id)
-    if (!watchers?.size) return
-    const text = (this.watcherTexts.get(id) || []).join('\n').trim()
-    this.watcherTexts.delete(id)
-    for (const watcher of watchers) {
-      try { watcher({ ok: true, text }) } catch {}
+    if (reason?.kind === 'max-tokens') {
+      active.resolve({ ok: false, text: '', error: 'output token limit reached', code: 'MAX_TOKENS' })
+      return
     }
+    const text = active.texts.join('\n').trim()
+    if (text) active.resolve({ ok: true, text })
+    else active.resolve({ ok: false, text: '', error: 'empty assistant response' })
   }
 }

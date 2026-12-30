@@ -5,7 +5,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { ImModels } from '../src/models.js'
-import { ExpertRegistry, modelKey } from '../src/experts.js'
+import { ExpertRegistry } from '../src/experts.js'
+import { modelKey } from '../src/model-routes.js'
 import { DshAgentRuntime } from '../src/dsh-runtime.js'
 
 const flash = {provider:'deep',model:'flash'}
@@ -44,8 +45,8 @@ function setup(t) {
   const emit=(type,data)=>events['session/event']({id:'s'},{type,data})
   const end=()=>{emit('assistant/message',{message:{content:[{type:'text',text:'done'}]}});emit('turn/end',{})}
   const fail=async (step=1,code='SERVER')=>{
-    await events['agent/request-error']({agent:handle.agent,step,provider:handle.agent.model.selected.provider,
-      failure:{code},signal:new AbortController().signal},()=>{})
+    await events['agent/request-finish']({agent:handle.agent,step,config:handle.agent.model.selected,
+      reason:{kind:'error',failure:{code}},signal:new AbortController().signal},()=>{})
     emit('turn/end',{reason:{kind:'error',error:{code,message:'failure'}}})
     await new Promise(r=>setImmediate(r))
   }
@@ -225,15 +226,16 @@ test('an unknown preflight error stops cleanly without exposing upstream details
   assert.equal(requests.length,0)
 })
 
-test('DSH 0.4 only switches after an unhandled error of this provider on the active turn', async t=>{
-  for (const mode of ['failure','retry','success','abort','foreign']) {
+test('only unhandled request-finish errors of this provider on the active turn switch models', async t=>{
+  for (const mode of ['failure','retry','success','abort','foreign','cancelled']) {
     const {save,start,end,emit,events,requests}=setup(t)
     await save({fallback:[row(alt)]})
     const session=await start()
     const info={agent:{id:'s'},step:1,config:{provider:mode==='foreign'?'b':'deep'},
+      signal:mode==='cancelled'?AbortSignal.abort():new AbortController().signal,
       reason:mode==='success'?{kind:'stop'}:{kind:mode==='abort'?'aborted':'error',failure:{code:'AUTH'}}}
     const action=mode==='retry'?{kind:'retry'}:undefined
-    assert.equal(typeof events['agent/request-finish'],'function')
+    assert.deepEqual(Object.keys(events).filter(k=>k.startsWith('agent/request-')),['agent/request-finish'])
     assert.equal(await events['agent/request-finish'](info,()=>action),action)
     emit('turn/end',{reason:{kind:'error',error:{code:'AUTH'}}})
     await new Promise(r=>setImmediate(r))

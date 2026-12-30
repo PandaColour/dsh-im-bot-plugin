@@ -100,11 +100,11 @@ export class LarkContext extends ContextSettings {
     const {count,overrides} = this.policy
     const limit = overrides[chatId] ?? count
     const blocks=[]
-    const sender = conversation.principal?.id || conversation.senderId
+    const sender = conversation.principal.id
     if (time(first.createTime) && sender) {
       blocks.push('【飞书'+(kind==='group'?'群聊':'私聊')+'】会话 '+chatId+'，发送者 '+sender)
     }
-    if (limit && kind==='group' && !this.channel.group.privateGroups.includes(chatId) &&
+    if (limit && kind==='group' && !this.channel.privateGroups.has(chatId) &&
         !first.quoteId && time(first.createTime) && bareMention(first,this.channel)) {
       const {messages} = await this.recent(conversation,{limit,before:first.createTime,exclude:events.map(e=>e.messageId)})
       if (messages.length) blocks.push('最近消息（当前消息之前的 '+messages.length+' 条）\n'+messages.map(line).join('\n'))

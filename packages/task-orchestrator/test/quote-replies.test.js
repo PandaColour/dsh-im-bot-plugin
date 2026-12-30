@@ -15,7 +15,6 @@ function setup(t) {
   const runs = [], calls = []
   const hub = new TaskHub({
     history, store: new MemoryStore(),
-    workspaces: { ensure: async () => root, remove: async () => ({ removed: true }) },
     runtime: { start(input) {
       runs.push(input)
       const text = JSON.stringify({ action: true, reply_text: '**已完成**' })
@@ -26,7 +25,7 @@ function setup(t) {
   channel.botOpenId = 'ou_bot'
   channel.react = async () => {}
   channel._run = async (args, input) => calls.push({ args, input })
-  const bot = hub.forChannel(channel)
+  const bot = hub.forChannel(channel, { root })
   const routes = new Map()
   history.register({ register(route) { routes.set(route.path, route); return () => {} } }, hub)
   t.after(() => { history.close(); fs.rmSync(root, { recursive: true, force: true }) })

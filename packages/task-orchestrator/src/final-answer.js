@@ -1,7 +1,3 @@
-/** Parse the IM final-answer JSON envelope with the same fallback ladder as the
- * previous Python bridge: whole document, fenced block, then embedded object.
- */
-
 export const FINAL_ANSWER_CORRECTION = [
   '【格式纠正】上一条回复不是合法的 final_answer JSON。',
   '请只输出一个 JSON 对象，不要解释，不要 Markdown 代码块：',
@@ -108,11 +104,4 @@ export function answerPayload(answer) {
     images: answer.images || [],
     card: answer.card || null,
   }
-}
-
-export function isContextError(error) {
-  const code = String(error?.code || '').toUpperCase()
-  const message = String(error?.message || error || '')
-  return code === 'CONTEXT_WINDOW_EXCEEDED'
-    || /context (?:window|length)|maximum context|上下文.*超|token.*limit/i.test(message)
 }

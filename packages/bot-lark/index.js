@@ -9,25 +9,20 @@ import { WorkspaceManager } from '../task-orchestrator/src/workspace.js'
 export const name = 'dsh-bot-lark'
 export const inject = ['tasks']
 
-export function apply(ctx, config = {}) {
-  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-  const root = config.root || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web')
+export function apply(ctx, { root }) {
   const settingsFile = path.join(root, 'bot-lark.json')
   const defaults = {
-    responseRoot: config.responseRoot || path.join(root, 'lark'),
-    larkCli: config.larkCli || 'lark-cli',
-    brand: config.brand || 'lark',
-    appId: config.appId || '',
-    owners: config.owners || [],
-    ownerNames: config.ownerNames || '',
-    privateGroups: config.group?.privateGroups || [],
-    groupReplyOn: config.group?.replyOn || config.groupReplyOn || 'mention',
-    enabled: config.enabled !== false,
+    responseRoot: path.join(root, 'lark'),
+    larkCli: 'lark-cli',
+    brand: 'lark',
+    appId: '',
+    owners: [],
+    ownerNames: [],
+    privateGroups: [],
+    groupReplyOn: 'mention',
+    enabled: false,
   }
-  const settings = loadSettings(settingsFile, {
-    ...defaults,
-    responseRoot: defaults.responseRoot,
-  })
+  const settings = loadSettings(settingsFile, defaults)
   let managed = managedLarkHome(root, settings)
   const channel = new LarkChannel({
     id: 'lark',
@@ -35,18 +30,13 @@ export function apply(ctx, config = {}) {
     larkCli: settings.larkCli,
     larkCliHome: managed.home,
     profile: managed.profile,
-    owners: settings.owners || [],
-    group: {
-      privateGroups: Array.isArray(settings.privateGroups) ? settings.privateGroups : [],
-      replyOn: settings.groupReplyOn === 'all' ? 'all' : 'mention',
-    },
+    owners: settings.owners,
+    privateGroups: settings.privateGroups,
+    replyOn: settings.groupReplyOn,
     env: process.env,
     logFile: path.join(root, 'bot-lark-consumer.log'),
   })
-  const orchestrator = ctx.tasks.forChannel(channel, {
-    root: settings.responseRoot,
-    mode: 'per_conversation',
-  })
+  const orchestrator = ctx.tasks.forChannel(channel, { root: settings.responseRoot })
   channel.on('message', message => {
     orchestrator.handleIncoming(message).catch(error => {
       console.error('[dsh-bot-lark] handle message failed:', error)
@@ -56,9 +46,9 @@ export function apply(ctx, config = {}) {
   channel.on('recalled', event => orchestrator.handleRecall?.(event))
   channel.on('updated', event => orchestrator.handleUpdated?.(event))
   channel.on('group_event', event => orchestrator.events?.dispatch(event))
-  channel.on('group_added', event => console.log('[dsh-bot-lark] bot added to group:', event.chat_id || ''))
+  channel.on('group_added', event => console.log('[dsh-bot-lark] bot added to group:', event.conversationId))
   channel.on('group_removed', event => {
-    console.log('[dsh-bot-lark] bot removed from group:', event.chat_id || '')
+    console.log('[dsh-bot-lark] bot removed from group:', event.conversationId)
     orchestrator.handleGroupRemoved(event)
       .then(result => {
         if (result?.removed) console.log('[dsh-bot-lark] removed group workspace:', result.path)
@@ -132,27 +122,23 @@ export function apply(ctx, config = {}) {
         }
       }
       managed = target
-      const owners = Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean)
-      const privateGroups = next.privateGroups
-      if (next.responseRoot) orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot, mode: 'per_conversation' })
+      if (next.responseRoot) orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot })
       channel.applySettings({
         profile: managed.profile,
         larkCli: next.larkCli,
         larkCliHome: managed.home,
-        owners,
-        group: {
-          privateGroups: Array.isArray(privateGroups) ? privateGroups : String(privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
-          replyOn: next.groupReplyOn === 'all' ? 'all' : 'mention',
-        },
+        owners: next.owners,
+        privateGroups: next.privateGroups,
+        replyOn: next.groupReplyOn,
       })
-      if (next.enabled !== false && !channel.stopped) {
+      if (next.enabled === true && !channel.stopped) {
         await channel.restart()
         await reconcileGroups()
       }
     },
   })
 
-  if (settings.enabled !== false) {
+  if (settings.enabled === true) {
     channel.start()
       .then(() => reconcileGroups())
       .catch(error => console.error('[dsh-bot-lark] start failed:', error))
@@ -244,9 +230,7 @@ function isRateLimit(error) {
 function managedLarkHome(root, settings) {
   const botId = String(settings.appId || 'unconfigured').replace(/[^A-Za-z0-9_-]+/g, '_')
   const target = path.join(root, 'bots', botId, 'lark-cli-home')
-  const profile = String(settings.appId || settings.profile || '')
+  const profile = String(settings.appId || '')
   if (settings.appId) fs.mkdirSync(target, { recursive: true, mode: 0o700 })
   return { home: target, profile }
 }
-
-export { LarkChannel } from './src/channel.js'

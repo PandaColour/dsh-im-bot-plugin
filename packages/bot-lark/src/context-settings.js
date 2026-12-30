@@ -53,7 +53,7 @@ export class ContextSettings {
 
   list() {
     const groups = this.targets?.().filter(row=>row.kind==='groups') || []
-    return {...this.read(),groups,privateGroups:this.channel.group.privateGroups || []}
+    return {...this.read(),groups,privateGroups:[...this.channel.privateGroups]}
   }
 
   manage({ action, chatId, count }, version) {

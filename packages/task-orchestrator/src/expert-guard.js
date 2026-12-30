@@ -35,7 +35,6 @@ function paths(name, args) {
 function restrictChildTools(agent, names) {
   const { tools } = agent.ctx
   tools.restrict({ allow: [...names] })
-  if (!tools.setRoot) return
   let source
   tools.setRoot({
     include(registry) {

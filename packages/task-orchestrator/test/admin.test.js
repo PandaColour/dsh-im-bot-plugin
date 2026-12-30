@@ -6,11 +6,18 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { AdminServer, registerAdminRoutes } from '../src/admin.js'
 
+const basePath = '/api/im-bot/lark'
+
+function settingsFile(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  return path.join(dir, 'settings.json')
+}
+
 function request(method, url, body = '') {
   const req = Readable.from(body ? [body] : [])
   req.method = method
-  req.url = url
-  req.headers = { host: 'localhost' }
+  req.url = basePath + url
   return req
 }
 
@@ -23,32 +30,32 @@ function response() {
   }
 }
 
-test('settings handler reads and saves configuration without a local port', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
-  const file = path.join(dir, 'settings.json')
+test('settings handler reads and saves configuration without a local port', async t => {
+  const file = settingsFile(t)
   let saved = null
   const admin = new AdminServer({
+    basePath,
     file, defaults: { appId: 'old' },
     fields: [{ key: 'appId', label: 'App' }],
     onSave: async value => { saved = value },
   })
   const get = response()
-  await admin._handle(request('GET', '/api/config'), get)
+  await admin._handle(request('GET', '/config'), get)
   assert.equal(JSON.parse(get.body).config.appId, 'old')
 
   const post = response()
-  await admin._handle(request('POST', '/api/config', JSON.stringify({ appId: 'new' })), post)
-  assert.equal(JSON.parse(post.body).config.appId, 'new')
+  await admin._handle(request('POST', '/config', JSON.stringify({ appId: 'new' })), post)
+  assert.deepEqual(JSON.parse(post.body), { ok: true, config: { appId: 'new' } })
   assert.equal(saved.appId, 'new')
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).appId, 'new')
 })
 
-test('start and stop routes drive the lifecycle and persist the switch', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
-  const file = path.join(dir, 'settings.json')
+test('start and stop routes drive the lifecycle and persist the switch', async t => {
+  const file = settingsFile(t)
   let running = true
   const calls = []
   const admin = new AdminServer({
+    basePath,
     file, defaults: { appId: 'x', enabled: true }, fields: [],
     lifecycle: {
       status: () => ({ running }),
@@ -58,73 +65,75 @@ test('start and stop routes drive the lifecycle and persist the switch', async (
   })
 
   const state = response()
-  await admin._handle(request('GET', '/api/state'), state)
+  await admin._handle(request('GET', '/state'), state)
   assert.deepEqual(JSON.parse(state.body), { ok: true, enabled: true, running: true })
 
   const stopped = response()
-  await admin._handle(request('POST', '/api/stop'), stopped)
+  await admin._handle(request('POST', '/stop'), stopped)
   assert.deepEqual(JSON.parse(stopped.body), { ok: true, enabled: false, running: false })
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).enabled, false)
 
   const started = response()
-  await admin._handle(request('POST', '/api/start'), started)
+  await admin._handle(request('POST', '/start'), started)
   assert.deepEqual(JSON.parse(started.body), { ok: true, enabled: true, running: true })
   assert.deepEqual(calls, ['stop', 'start'])
 })
 
-test('saving configuration never flips the switch', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
-  const file = path.join(dir, 'settings.json')
+test('saving configuration never flips the switch', async t => {
+  const file = settingsFile(t)
   const admin = new AdminServer({
+    basePath,
     file, defaults: { appId: 'old', enabled: true }, fields: [{ key: 'appId', label: 'App' }],
     lifecycle: { status: () => ({ running: false }), start: async () => {}, stop: async () => {} },
   })
-  await admin._handle(request('POST', '/api/stop'), response())
+  await admin._handle(request('POST', '/stop'), response())
 
   const post = response()
-  await admin._handle(request('POST', '/api/config', JSON.stringify({ appId: 'new', enabled: true })), post)
+  await admin._handle(request('POST', '/config', JSON.stringify({ appId: 'new', enabled: true })), post)
   assert.equal(JSON.parse(post.body).config.appId, 'new')
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).enabled, false)
 })
 
-test('start and stop report an unavailable lifecycle', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
-  const admin = new AdminServer({ file: path.join(dir, 'settings.json'), defaults: {} })
+test('start and stop report an unavailable lifecycle', async t => {
+  const file = settingsFile(t)
+  const admin = new AdminServer({ basePath, file, defaults: {} })
   const stop = response()
-  await admin._handle(request('POST', '/api/stop'), stop)
+  await admin._handle(request('POST', '/stop'), stop)
   assert.equal(stop.status, 500)
   assert.match(JSON.parse(stop.body).error, /channel stop is unavailable/)
   const start = response()
-  await admin._handle(request('POST', '/api/start'), start)
+  await admin._handle(request('POST', '/start'), start)
   assert.match(JSON.parse(start.body).error, /channel start is unavailable/)
 })
 
-test('registers the state and switch routes beside config', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
+test('registers only the Web settings and switch routes with authentication', async t => {
+  const file = settingsFile(t)
   const admin = new AdminServer({
-    file: path.join(dir, 'settings.json'), defaults: { enabled: true },
+    basePath,
+    file, defaults: { enabled: true },
     lifecycle: { status: () => ({ running: false }), start: async () => {}, stop: async () => {} },
   })
   const routes = []
   const dispose = registerAdminRoutes({ register(route) { routes.push(route); return () => {} } }, admin)
   assert.deepEqual(routes.map(route => route.path).sort(), [
-    '/api/config', '/api/resolve-owner', '/api/start', '/api/state', '/api/stop',
+    '/api/im-bot/lark/config', '/api/im-bot/lark/start', '/api/im-bot/lark/state', '/api/im-bot/lark/stop',
   ])
+  assert.ok(routes.every(route => route.auth === 'required'))
   dispose()
 })
 
-test('unchanged owner names never touch the platform', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
-  const file = path.join(dir, 'settings.json')
+test('unchanged owner names never touch the platform', async t => {
+  const file = settingsFile(t)
   let lookups = 0
   const admin = new AdminServer({
+    basePath,
     file,
     defaults: { appId: 'x', ownerNames: ['Alice'], owners: ['ou_1'] },
-    fields: [],
+    fields: [{key: 'ownerNames'}, {key: 'appId'}],
     resolveOwner: async () => { lookups += 1; throw new Error('need_user_authorization') },
   })
   const post = response()
-  await admin._handle(request('POST', '/api/config', JSON.stringify({ appId: 'y', ownerNames: ['Alice'], owners: [] })), post)
+  await admin._handle(request('POST', '/config', JSON.stringify({ appId: 'y', ownerNames: ['Alice'], owners: [] })), post)
   const body = JSON.parse(post.body)
   assert.equal(post.status, 200)
   assert.equal(body.ok, true)
@@ -132,17 +141,17 @@ test('unchanged owner names never touch the platform', async () => {
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).owners, ['ou_1'])
 })
 
-test('changed owner names re-resolve and report a readable failure', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
-  const file = path.join(dir, 'settings.json')
+test('changed owner names re-resolve and report a readable failure', async t => {
+  const file = settingsFile(t)
   const admin = new AdminServer({
+    basePath,
     file,
     defaults: { ownerNames: ['Alice'], owners: ['ou_1'] },
-    fields: [],
+    fields: [{key: 'ownerNames'}],
     resolveOwner: async () => { throw new Error('need_user_authorization') },
   })
   const post = response()
-  await admin._handle(request('POST', '/api/config', JSON.stringify({ ownerNames: ['Bob'] })), post)
+  await admin._handle(request('POST', '/config', JSON.stringify({ ownerNames: ['Bob'] })), post)
   const body = JSON.parse(post.body)
   assert.equal(post.status, 500)
   assert.equal(body.ok, false)
@@ -150,46 +159,77 @@ test('changed owner names re-resolve and report a readable failure', async () =>
   assert.match(body.error, /need_user_authorization/)
 })
 
-test('a failing save still answers JSON, never an empty body', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-admin-'))
+test('a failing save still answers JSON, never an empty body', async t => {
+  const file = settingsFile(t)
   const admin = new AdminServer({
-    file: path.join(dir, 'settings.json'),
+    basePath,
+    file,
     defaults: {},
     onSave: async () => { throw new Error('restart blew up') },
   })
   const post = response()
-  await admin._handle(request('POST', '/api/config', JSON.stringify({ appId: 'z' })), post)
+  await admin._handle(request('POST', '/config', JSON.stringify({ appId: 'z' })), post)
   assert.equal(post.status, 500)
   assert.deepEqual(JSON.parse(post.body), { ok: false, error: 'restart blew up' })
 })
 
-test('password fields stay write-only across saves and a failed save leaves disk untouched', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'im-admin-secret-'))
-  const file = path.join(dir,'config.json')
-  const admin = new AdminServer({ file,defaults:{ secret:'initial' },
+test('password fields stay write-only across saves and a failed save leaves disk untouched', async t => {
+  const file = settingsFile(t)
+  const admin = new AdminServer({ basePath, file,defaults:{ secret:'initial' },
     fields:[{key:'secret',type:'password'}],
     onSave:async config=>{if(config.secret==='invalid') throw new Error('bad credentials')} })
   for(const [method,body] of [['GET',{}],['POST',{secret:'changed'}],['POST',{secret:''}],['POST',{secret:'invalid'}]]){
     const out=response()
-    await admin._handle(request(method,'/api/config',JSON.stringify(body)),out)
+    await admin._handle(request(method,'/config',JSON.stringify(body)),out)
     assert.equal(out.status,body.secret==='invalid'?500:200)
     assert.equal(JSON.parse(out.body).config?.secret,undefined)
   }
   assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{secret:'changed'})
 })
 
-test('owner lookup receives current settings and config accepts only declared fields', async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'im-admin-fields-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+test('saving resolves owners using submitted settings and never exposes credentials or undeclared keys', async t => {
+  const file = settingsFile(t)
+  fs.writeFileSync(file, JSON.stringify({ profile: 'unused', privateToken: 'unused-token' }))
   const admin = new AdminServer({
-    file: path.join(dir, 'settings.json'), defaults: { appId: 'app' },
-    fields: [{ key: 'appId' }],
+    basePath,
+    file, defaults: { appId: 'app', ownerNames: [], owners: [] },
+    fields: [{ key: 'appId' }, { key:'ownerNames' }, { key:'appSecret',type:'password',secret:true }],
     resolveOwner: async (name, settings) => ({ openId: settings.appId + '-' + name }),
   })
   const lookup = response()
-  await admin._handle(request('GET', '/api/resolve-owner?name=alice'), lookup)
-  assert.equal(JSON.parse(lookup.body).openId, 'app-alice')
+  await admin._handle(request('GET', '/resolve-owner?name=alice'), lookup)
+  assert.equal(lookup.status, 404)
   const save = response()
-  await admin._handle(request('POST', '/api/config', '{"appId":"new","larkCli":"unexpected"}'), save)
-  assert.equal(JSON.parse(save.body).config.larkCli, undefined)
+  await admin._handle(request('POST', '/config', JSON.stringify({
+    appId:'new', appSecret:'secret', ownerNames:'alice, bob', owners:['forged'], larkCli:'unexpected',
+  })), save)
+  assert.equal(save.status, 200)
+  assert.deepEqual(JSON.parse(save.body), {ok:true,config:{appId:'new',ownerNames:['alice','bob']}})
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), {appId:'new',ownerNames:['alice','bob'],owners:['new-alice','new-bob']})
+  await admin._handle(request('POST', '/config', JSON.stringify({ownerNames:''})), response())
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).owners, [])
+})
+
+test('only a persisted boolean true enables a channel', async t => {
+  const file = settingsFile(t)
+  for (const enabled of [undefined, null, 'true', true, false]) {
+    fs.writeFileSync(file, JSON.stringify({ enabled }))
+    const admin = new AdminServer({ basePath, file, defaults: { enabled:false } })
+    const state = response()
+    await admin._handle(request('GET', '/state'), state)
+    assert.deepEqual(JSON.parse(state.body), { ok:true, enabled:enabled === true, running:false })
+  }
+})
+
+test('the Web form converts comma-separated IDs to arrays before saving', async t => {
+  const file = settingsFile(t)
+  fs.writeFileSync(file, JSON.stringify({ owners:'oops', privateGroups:'oops' }))
+  const admin = new AdminServer({
+    basePath, file, defaults: { owners: [], privateGroups: [] },
+    fields: [{key:'owners'}, {key:'privateGroups'}],
+  })
+  assert.deepEqual(admin.config, { owners: [], privateGroups: [] })
+  const post = response()
+  await admin._handle(request('POST', '/config', JSON.stringify({ owners:'a, b', privateGroups:'room1,room2' })), post)
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { owners:['a','b'], privateGroups:['room1','room2'] })
 })

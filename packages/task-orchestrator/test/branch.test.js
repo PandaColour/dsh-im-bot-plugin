@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createBranchManager, BranchUnavailableError } from '../src/branch.js'
+import { createBranchManager } from '../src/branch.js'
+import { copySession } from '../src/handoff.js'
 
 function nativeCtx() {
   return {
@@ -10,42 +11,32 @@ function nativeCtx() {
   }
 }
 
-test('native Host fork is selected without dsh-cmd-starter', async () => {
+test('native Host fork uses the session id and the requested workspace', async () => {
   const calls = []
   const runtime = { async forkSession(input) { calls.push(input); return 'child-session' } }
   const ctx = nativeCtx()
-  const branch = createBranchManager(ctx, { strategy: 'native', required: true }, { runtime })
-  assert.equal(branch.kind, 'native')
-  const child = await branch.fork({ sourceSessionId: 'source', sourceSession: {}, cwd: '/tmp' })
+  const branch = createBranchManager(ctx, runtime)
+  assert.equal(branch.available, true)
+  const child = await branch.fork({ sourceSessionId: 'source', cwd: '/tmp' })
   assert.equal(child, 'child-session')
-  assert.equal(calls[0].sourceSessionId, 'source')
+  assert.deepEqual(calls, [{ sourceSessionId: 'source', workspace: '/tmp' }])
 })
 
-test('legacy seeded creation alone does not advertise native fork', () => {
-  const ctx = { agents: { create() {} }, sessions: { fork() {} } }
-  const branch = createBranchManager(ctx, { strategy: 'native', required: false }, { runtime: { forkSession() {} } })
-  assert.equal(branch.available, false)
+test('missing session query or agent creation allows a new foreground session without a copy', async () => {
+  const runtime = { forkSession() { assert.fail('must not fork') } }
+  for (const ctx of [{ agents: nativeCtx().agents, get() {} }, { agents: {}, get: nativeCtx().get }]) {
+    const branch = createBranchManager(ctx, runtime)
+    assert.equal(branch.available, false)
+    assert.equal(await copySession(branch, runtime, 'source', '/tmp'), '')
+  }
 })
 
-test('native fork failures propagate without retrying another strategy', async () => {
+test('native fork failures propagate once', async () => {
   const error = new Error('data creation failed')
   const ctx = nativeCtx()
   let attempts = 0
   const runtime = { async forkSession() { attempts++; throw error } }
-  const branch = createBranchManager(ctx, { strategy: 'native' }, { runtime })
+  const branch = createBranchManager(ctx, runtime)
   await assert.rejects(branch.fork({ sourceSessionId: 'source', cwd: '/tmp' }), failure => failure === error)
   assert.equal(attempts, 1)
-})
-
-test('off disables fork even when native services are available', () => {
-  const branch = createBranchManager(nativeCtx(), { strategy: 'off', required: false }, { runtime: { forkSession() {} } })
-  assert.equal(branch.kind, 'unavailable')
-  assert.equal(branch.available, false)
-})
-
-test('missing fork capability fails fast when required', () => {
-  assert.throws(
-    () => createBranchManager({}, { strategy: 'off', required: true }, { runtime: {} }),
-    BranchUnavailableError,
-  )
 })

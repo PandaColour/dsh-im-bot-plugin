@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { digest, modelKey, parseBackups } from './model-routes.js'
-export { digest, modelKey } from './model-routes.js'
+import { digest, modelKey, parseBackups, parseRoute } from './model-routes.js'
 import { readFile, readSkill, commitExpertFiles, validId } from './expert-files.js'
 import { parse, stringify } from 'yaml'
 
@@ -21,7 +20,7 @@ function validate(id, spec) {
   check(validId(id) && object(spec), '专家 ID 或格式无效')
   check(string(spec.name, 64) && string(spec.description, 800), '需要专家名称和职责说明')
   check(spec.enabled === undefined || typeof spec.enabled === 'boolean', 'enabled 应为布尔值')
-  check(spec.fallback === undefined || typeof spec.fallback === 'boolean' ||
+  check(spec.fallback === undefined ||
     (Array.isArray(spec.fallback) && spec.fallback.every(m => object(m) && string(m.provider) && string(m.model)
       && (m.reasoningEffort === undefined || string(m.reasoningEffort)))), '备用模型列表无效')
   check(spec.instructions === undefined || string(spec.instructions, 16000), '专家指令无效')
@@ -180,7 +179,6 @@ export class ExpertRegistry {
         if (args.useSkill === true) spec.skill = 'subagents/' + id + '/SKILL.md'
         if (args.useSkill === false) delete spec.skill
         if (args.fallback === 'inherit') delete spec.fallback
-        else if (typeof args.fallback === 'boolean') spec.fallback = args.fallback
         else if (args.fallback !== undefined) {
           spec.fallback = parseBackups(args.fallback, (await this.models.catalog()).models)
         }
@@ -214,17 +212,13 @@ export class ExpertRegistry {
       if (!effort) return
       const { models, web } = await this.models.catalog()
       const available = ['owner','other','group'].some(kind => {
-        const main = this.models.current?.(this.channel.id,kind) ?? web
+        const main = this.models.current(this.channel.id,kind) ?? web
         return main && models.find(m => modelKey(m) === modelKey(main))?.efforts?.some(e => e.id === effort)
       })
       check(available, '当前主模型不支持此思考强度')
       spec.reasoningEffort = effort
       return
     }
-    const choices = (await this.models.catalog()).models.filter(m => modelKey(m) === model || m.model === model || m.name === model)
-    check(choices.length === 1, '请从 Web 模型目录中选择唯一模型')
-    const match = choices[0]
-    check(!effort || match.efforts?.some(e => e.id === effort), '该模型不支持此思考强度')
-    spec.model = { provider: match.provider, model: match.model, ...(effort ? { reasoningEffort: effort } : {}) }
+    spec.model = parseRoute({model, reasoningEffort:effort}, (await this.models.catalog()).models)
   }
 }

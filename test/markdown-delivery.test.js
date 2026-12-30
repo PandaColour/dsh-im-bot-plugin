@@ -8,8 +8,8 @@ import { QQChannel } from '../packages/bot-qq/src/channel.js'
 
 const reply = text => answerPayload({ reply_text: text })
 const text = '## 周报\n**结果**：完成'
-const group = { kind: 'group', conversationId: 'team', metadata: { senderStaffId: 'staff', replyTo: 'm1' } }
-const direct = { kind: 'private', conversationId: 'user', metadata: { replyTo: 'm2' } }
+const group = { kind: 'group', conversationId: 'team', principal: { id: 'staff' }, metadata: { replyTo: 'm1' } }
+const direct = { kind: 'private', conversationId: 'user', principal: { id: 'user' }, metadata: { replyTo: 'm2' } }
 
 test('detects common Markdown in reply_text without rewriting it', () => {
   for (const sample of [
@@ -118,7 +118,7 @@ test('DingTalk preserves group mentions on webhook, including a 200 format rejec
 test('DingTalk API uses sampleMarkdown in both scenes and sampleText on a format rejection', async t => {
   const channel = ding()
   const requests = mockRequests(t, channel, Response.json({}), Response.json({ code: 'invalidParameter', message: 'invalid msgKey' }, { status: 400 }))
-  await channel.send(direct, reply(text))
+  await channel.send({ ...direct, conversationId: 'private-chat' }, reply(text))
   await channel.send(group, reply(text))
   assert.deepEqual(requests.map(r => r.body.msgKey), ['sampleMarkdown', 'sampleMarkdown', 'sampleText'])
   assert.deepEqual(requests[0].body.userIds, ['user'])

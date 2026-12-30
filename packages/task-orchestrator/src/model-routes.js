@@ -58,18 +58,15 @@ export function notice(choice, subject = '主模型') {
   return subject + (reasons[choice.reason] || '暂时不可用') + '，已切换至 ' + choice.selection.model + '。'
 }
 
-// 0.3 emits failures only. 0.4 finishes every attempt, including success and abort.
 // Let DSH's own retry listeners decide first. Never change the waterfall result.
 export function onModelFailure(ctx, report) {
-  async function observe(info, next) {
+  return ctx.on('agent/request-finish', async ({ agent, step, config, reason, signal }, next) => {
     const action = await next()
-    const failure = info.failure ?? info.reason?.failure
-    if (!action && failure && !info.signal?.aborted && (!info.reason || info.reason.kind === 'error')) {
-      report({ agent:info.agent, step:info.step, provider:info.provider ?? info.config?.provider, failure })
+    if (!action && reason.kind === 'error' && !signal?.aborted) {
+      report({ agent, step, provider: config.provider, failure: reason.failure })
     }
     return action
-  }
-  return [ctx.on('agent/request-error', observe), ctx.on('agent/request-finish', observe)]
+  })
 }
 
 // Classify only model failures. Never use tool output or arbitrary user text to initiate retries.

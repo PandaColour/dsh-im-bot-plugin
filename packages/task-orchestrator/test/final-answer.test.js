@@ -59,15 +59,15 @@ function setup(runtime) {
     channel,
     runtime,
     store: new MemoryStore(),
-    workspaces: new WorkspaceManager({ root: '/tmp/dsh-final-answer', mode: 'per_conversation' }),
+    workspaces: new WorkspaceManager({ root: '/tmp/dsh-final-answer' }),
     config: { foregroundSeconds: 60, progressSeconds: 3600 },
   })
   return { channel, orchestrator }
 }
 
 const message = (id = 'm1') => ({
-  channelId: 'test', conversationId: 'chat', messageId: id, text: 'hi',
-  senderId: 'u', principal: { id: 'u', isOwner: false },
+  channelId: 'test', conversationId: 'chat', kind:'private', messageId: id, text: 'hi',
+  principal: { id: 'u', isOwner: false },
 })
 
 test('invalid final_answer triggers same-session correction', async () => {

@@ -72,16 +72,16 @@ test('fresh task always creates a new session', async () => {
   assert.notEqual(started.sessionId, 'existing')
 })
 
-test('new and resumed agents inherit the profile default model selection', async () => {
+test('unconfigured agents leave route choice to DSH without re-reading the profile', async () => {
   const ctx = fakeCtx()
-  ctx.get = name => name === 'agentDefaultModel'
-    ? { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }) }
-    : undefined
+  const lookups = []
+  ctx.get = name => { lookups.push(name) }
   const runtime = new DshAgentRuntime(ctx)
   await runtime.start({ workspace: '/tmp/workspace', text: 'hello', fresh: false })
-  assert.deepEqual(ctx.agents.created.agentOptions, {
-    provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high',
-  })
+  await runtime.start({ workspace: '/tmp/workspace', text: 'resume', sessionId: 'prior' })
+  assert.equal(ctx.agents.created.agentOptions, undefined)
+  assert.equal(ctx.agents.resumed.agentOptions, undefined)
+  assert.ok(!lookups.includes('agentDefaultModel'))
 })
 
 test('new IM agents mount the profile default preset', async () => {
@@ -156,14 +156,14 @@ function forkFixture({ cursor = 5, persistedEventCount, events } = {}) {
   })
   ctx.agents.createFromData = async (data, options) => {
     calls.creates.push({ data, options })
-    assert.equal(options.mode, 'create')
+    assert.deepEqual(Object.keys(options).sort(), ['agentOptions','setup'])
     await options.setup({})
     return ctx.handle
   }
   const runtime = new DshAgentRuntime(ctx)
   runtime.handles.set('source', {
     agent: {
-      session: { header: observation.header, snapshotEvents() { return history } },
+      session: { header: observation.header },
     },
   })
   return { ctx, runtime, calls, observation, childData }
@@ -201,9 +201,10 @@ test('fork excludes a cold observation recovery closer beyond the persisted pref
   assert.equal(calls.released, 1)
 })
 
-test('fork rejects a source without a persisted complete turn and releases its observation', async () => {
+test('a source without a persisted complete turn returns no copy and releases its observation', async () => {
   const { runtime, calls } = forkFixture({ cursor: 3, persistedEventCount: 3 })
-  await assert.rejects(runtime.forkSession({ sourceSessionId: 'source' }), /no completed turn/)
+  assert.equal(await runtime.forkSession({ sourceSessionId: 'source' }), '')
+  assert.deepEqual(calls.ranges, [[0, 3]])
   assert.equal(calls.forks.length, 0)
   assert.equal(calls.creates.length, 0)
   assert.equal(calls.released, 1)

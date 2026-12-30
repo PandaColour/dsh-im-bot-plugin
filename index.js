@@ -12,13 +12,8 @@ export const inject = ['agents', 'sessions', 'agentDefaultModel', 'llm']
 export function apply(ctx, config = {}) {
   const profile = ctx.get('profileContext')?.name || process.env.DSH_PROFILE || 'web'
   const root = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'im-bot', profile)
-  ctx.plugin(tasks, {
-    root, profile, stateFile: path.join(root, 'orchestrator.json'),
-    workspace: { root: path.join(root, 'workspaces'), mode: 'per_conversation' },
-    fork: { required: false, strategy: 'auto' },
-    tasks: config.tasks,
-  })
+  ctx.plugin(tasks, { root, profile, tasks: config.tasks })
   for (const channel of [lark, wecom, qq, dingtalk]) {
-    ctx.plugin(channel, { root, enabled: false })
+    ctx.plugin(channel, { root })
   }
 }

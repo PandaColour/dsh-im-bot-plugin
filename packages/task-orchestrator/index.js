@@ -1,8 +1,5 @@
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { FileStore } from './src/store.js'
-import { WorkspaceManager } from './src/workspace.js'
 import { registerExpertAdmin } from './src/expert-admin.js'
 import { ExpertRuntime } from './src/expert-runtime.js'
 import { DshAgentRuntime } from './src/dsh-runtime.js'
@@ -18,36 +15,30 @@ import { createBranchManager } from './src/branch.js'
 export const name = 'dsh-task-orchestrator'
 export const inject = ['agents', 'sessions']
 
-export function apply(ctx, config = {}) {
-  const stateFile = config.stateFile || path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'im-bot', 'orchestrator.json')
-  const store = new FileStore(stateFile)
-  const workspaces = new WorkspaceManager(config.workspace || {})
-  const root = config.root || path.dirname(stateFile)
+export function apply(ctx, { root, profile, tasks = {} }) {
+  const store = new FileStore(path.join(root, 'orchestrator.json'))
   const models = new ImModels(ctx, root)
   const history = new ChatHistory(root)
-  const sessionPolicy = new SessionPolicy(root, config.tasks)
-  const runtime = new DshAgentRuntime(ctx, { models, profile: config.profile })
+  const sessionPolicy = new SessionPolicy(root, tasks)
+  const runtime = new DshAgentRuntime(ctx, { models, profile })
   const hub = new TaskHub({
     runtime,
     history,
     eventsRoot: path.join(root, 'extensions'),
     store,
-    workspaces,
-    config: { ...config.tasks, sessionPolicy },
+    config: { ...tasks, sessionPolicy },
+    branch: createBranchManager(ctx, runtime),
     logger: console,
   })
   runtime.hub = hub
   runtime.experts = new ExpertRuntime(ctx, hub)
   const scheduler = new ScheduleManager(hub, {
-    concurrency: config.tasks?.schedulerConcurrency,
-    intervalMs: Number(config.tasks?.schedulerIntervalMs || 60000), logger: console,
+    concurrency: tasks.schedulerConcurrency,
+    intervalMs: tasks.schedulerIntervalMs, logger: console,
     run: options => runScheduledDsh({ ...options, ...runtime.workerOptions(options.channelId, options.conversation) }),
   })
   hub.scheduler = scheduler
   scheduler.start()
-  const branch = createBranchManager(ctx, config.fork || {}, { runtime })
-  hub.branch = branch
-  console.log(`[branch] fork strategy: ${branch.kind}${branch.detail ? ` (${branch.detail})` : ''}`)
   ctx.provide('tasks', hub)
   installReadGuard(ctx, hub)
   ctx.inject(['webServer'], web => {
@@ -64,10 +55,3 @@ export function apply(ctx, config = {}) {
     try { await hub.shutdown() } finally { history.close() }
   })
 }
-
-export { TaskHub } from './src/hub.js'
-export { TaskOrchestrator } from './src/orchestrator.js'
-export { WorkspaceManager } from './src/workspace.js'
-export { FileStore, MemoryStore } from './src/store.js'
-export { DshAgentRuntime } from './src/dsh-runtime.js'
-export * from './src/contracts.js'

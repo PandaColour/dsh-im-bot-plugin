@@ -6,7 +6,6 @@ export function handoffBinding(binding, task, trigger, now) {
   const next = { ...binding, sessionId:'', pendingBranchJobId:task.id,
     forkJobId:task.id, forkTrigger:trigger, lastActiveMs:now }
   delete next.forkedFrom
-  delete next.forkMode
   return next
 }
 
@@ -35,20 +34,18 @@ export function settleBinding(binding, task) {
 
 export function contextChanged(binding, task, template, config, now) {
   return sessionGapExpired(config, task.conversation.channelId, binding.lastActiveMs, now)
-    || (binding.templateHash && binding.templateHash !== template.hash)
-    || (binding.workspace && binding.workspace !== task.workspace)
-    || (binding.account && binding.account !== task.account)
-    || (binding.kind && binding.kind !== task.conversation.kind)
-    || (binding.principal && binding.principal.isOwner !== task.conversation.principal.isOwner)
+    || binding.templateHash !== template.hash
+    || binding.workspace !== task.workspace
+    || binding.account !== task.account
+    || binding.kind !== task.conversation.kind
+    || binding.principal?.isOwner !== task.conversation.principal.isOwner
 }
 
 // A stalled native adapter must not hold the new foreground request forever.
 // The host may finish creating a child after the deadline, so retire it then.
 export async function copySession(branch, runtime, sourceId, cwd) {
-  if (!branch?.available || !sourceId || runtime.hasCompletedTurn?.(sourceId) === false) return ''
-  const copy = Promise.resolve(branch.fork({
-    sourceSessionId: sourceId, sourceSession: runtime.getSession?.(sourceId), cwd,
-  })).then(value => {
+  if (!branch?.available || !sourceId) return ''
+  const copy = Promise.resolve(branch.fork({ sourceSessionId: sourceId, cwd })).then(value => {
     const id = typeof value === 'string' ? value.trim() : ''
     return id === sourceId ? '' : id
   })

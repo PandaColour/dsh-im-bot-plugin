@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { text } from 'node:stream/consumers'
 import path from 'node:path'
@@ -50,11 +51,21 @@ export function withLock(dir, fn) {
     db.close()
   }
 }
-function newId() {
-  const d = new Date()
-  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`
-  return `st_${stamp}_${Math.random().toString(16).slice(2, 8)}`
+export function addTask(dir, {type, count, interval = count, command, tool, title = ''}) {
+  return withLock(dir, () => {
+    const data = load(dir)
+    const existing = data.tasks.find(task => task.type === type && task.command === command && task.tool === tool)
+    if (existing) return { ...existing, duplicate: true }
+    const task = {
+      id: 'st_' + randomUUID(), type, hit_count: count, interval, command, tool, title,
+      enabled: true, created_at: new Date().toISOString(), last_fired_at: '', fire_count: 0,
+    }
+    data.tasks.push(task)
+    save(dir, data)
+    return task
+  })
 }
+
 function positive(value, name) {
   const n = Number(value)
   if (!Number.isInteger(n) || n < 1) fail(`--${name} 必须是正整数`)
@@ -77,23 +88,12 @@ async function main() {
     if (!command) fail('--command 不能为空')
     const interval = args.interval == null ? count : positive(args.interval, 'interval')
     const tool = String(args.tool || '').trim()
-    withLock(dir, () => {
-      const data = load(dir)
-      const existing = data.tasks.find(task => task.type === type && String(task.command || '').trim() === command && (task.tool || '') === tool)
-      if (existing) {
-        console.log(`已存在相同定时任务 ${existing.id}，未重复创建。`)
-        return
-      }
-      const task = {
-        id: newId(), type, hit_count: count, interval,
-        intervals: [], interval_index: 0, command, tool,
-        enabled: true, created_at: new Date().toISOString(),
-        last_fired_at: '', fire_count: 0,
-      }
-      data.tasks.push(task)
-      save(dir, data)
-      console.log(`已添加定时任务 ${task.id}：${type === 'once' ? `${count} 分钟后执行一次` : `每 ${interval} 分钟执行一次（首次 ${count} 分钟后）`}`)
-    })
+    const task = addTask(dir, {type, count, interval, command, tool})
+    if (task.duplicate) {
+      console.log(`已存在相同定时任务 ${task.id}，未重复创建。`)
+      return
+    }
+    console.log(`已添加定时任务 ${task.id}，${type === 'once' ? `${count} 分钟后执行一次` : `每 ${interval} 分钟执行一次（首次 ${count} 分钟后）`}`)
   } else if (cmd === 'list') {
     const data = load(dir)
     if (!data.tasks.length) console.log('暂无定时任务。')

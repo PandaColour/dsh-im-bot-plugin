@@ -15,10 +15,9 @@ test('file store persists task state', () => {
   assert.equal(loaded.getTask('t1').status, 'running')
 })
 
-test('workspace mode per_conversation isolates chats', () => {
+test('workspaces isolate chats', () => {
   const manager = new WorkspaceManager({
     root: '/tmp/ws',
-    mode: 'per_conversation',
   })
   assert.equal(
     manager.resolve({ channelId: 'lark', conversationId: 'oc_1', principal: { id: 'u1' } }),
@@ -30,21 +29,17 @@ test('workspace mode per_conversation isolates chats', () => {
   )
 })
 
-test('owner path override wins', () => {
-  const manager = new WorkspaceManager({
-    root: '/tmp/ws',
-    mode: 'per_conversation',
-    ownerPaths: { u1: '/srv/project' },
-  })
-  assert.equal(
-    manager.resolve({ channelId: 'lark', conversationId: 'dm', principal: { id: 'u1', isOwner: true } }),
-    '/srv/project',
-  )
+test('owner and group directories are both scoped to the configured bot root', () => {
+  const manager = new WorkspaceManager({ root: '/tmp/ws' })
+  const principal = { id: 'u1', isOwner: true }
+  assert.equal(manager.resolve({ channelId: 'lark', conversationId: 'dm', kind: 'private', principal }), '/tmp/ws/lark/dm')
+  assert.equal(manager.resolve({ channelId: 'lark', conversationId: 'team', kind: 'group', principal }), '/tmp/ws/lark/team')
+  assert.throws(() => manager.resolve({ channelId: 'lark', conversationId: '..' }))
 })
 
 test('conversation workspace records its response root marker', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-root-'))
-  const manager = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
+  const manager = new WorkspaceManager({ root: dir })
   const target = await manager.ensure({ channelId: 'lark', conversationId: 'chat', principal: { id: 'u' } })
   assert.equal(fs.readFileSync(path.join(target, '.im-bot-root'), 'utf8'), dir)
 })
@@ -54,7 +49,7 @@ test('base-env is copied for other/group, not owner', async () => {
   fs.mkdirSync(path.join(dir, 'base-env', 'nested'), { recursive: true })
   fs.writeFileSync(path.join(dir, 'base-env', 'seed.txt'), 'seed')
   fs.writeFileSync(path.join(dir, 'base-env', 'nested', 'x.txt'), 'x')
-  const manager = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
+  const manager = new WorkspaceManager({ root: dir })
   const other = await manager.ensure({ channelId: 'lark', conversationId: 'ou_user', principal: { id: 'ou_user', isOwner: false } })
   assert.equal(fs.readFileSync(path.join(other, 'seed.txt'), 'utf8'), 'seed')
   assert.equal(fs.readFileSync(path.join(other, 'nested', 'x.txt'), 'utf8'), 'x')
@@ -65,8 +60,8 @@ test('base-env is copied for other/group, not owner', async () => {
 test('group workspace removal deletes the conversation directory', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-remove-'))
   try {
-    const manager = new WorkspaceManager({ root: dir, mode: 'per_conversation' })
-    const conversation = { channelId: 'lark', conversationId: 'oc_gone', principal: { id: 'u1', isOwner: false } }
+    const manager = new WorkspaceManager({ root: dir })
+    const conversation = { channelId: 'lark', conversationId: 'oc_gone', kind:'group', principal: { id: 'u1', isOwner: false } }
     const target = await manager.ensure(conversation)
     fs.writeFileSync(path.join(target, 'note.txt'), 'x')
     const result = await manager.remove(conversation)
@@ -77,27 +72,17 @@ test('group workspace removal deletes the conversation directory', async () => {
   }
 })
 
-test('group workspace removal refuses owner paths, shared roots and unmarked directories', async () => {
+test('group workspace removal refuses owner paths and unmarked directories', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ws-safe-'))
   try {
-    const owner = path.join(dir, 'owner-project')
-    fs.mkdirSync(owner)
-    const manager = new WorkspaceManager({
-      root: dir,
-      mode: 'per_conversation',
-      ownerPaths: { u1: owner },
-    })
-    const ownerResult = await manager.remove({
-      channelId: 'lark', conversationId: 'dm', principal: { id: 'u1', isOwner: true },
-    })
-    assert.equal(ownerResult.removed, false)
-    assert.equal(ownerResult.reason, 'owner_path')
+    const manager = new WorkspaceManager({root: dir})
+    const dm = {channelId:'lark',conversationId:'dm',kind:'private',principal:{id:'u1',isOwner:true}}
+    const owner = await manager.ensure(dm)
+    assert.equal((await manager.remove(dm)).removed, false)
     assert.equal(fs.existsSync(owner), true)
-    const shared = new WorkspaceManager({ root: dir, mode: 'shared' })
-    assert.equal((await shared.remove({ channelId: 'lark', conversationId: 'oc_gone' })).reason, 'mode')
     const rogue = path.join(dir, 'lark', 'oc_rogue')
     fs.mkdirSync(rogue, { recursive: true })
-    const rogueResult = await manager.remove({ channelId: 'lark', conversationId: 'oc_rogue' })
+    const rogueResult = await manager.remove({ channelId: 'lark', conversationId: 'oc_rogue', kind:'group' })
     assert.equal(rogueResult.removed, false)
     assert.equal(rogueResult.reason, 'no_marker')
     assert.equal(fs.existsSync(rogue), true)

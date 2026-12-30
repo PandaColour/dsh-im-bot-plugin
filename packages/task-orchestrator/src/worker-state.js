@@ -57,6 +57,7 @@ function replace(file, text) {
 }
 
 export async function prepareWorker({ cwd, responseRoot, conversationId, profile, selection, systemPrompt, monitor }) {
+  if (typeof systemPrompt !== 'string' || !systemPrompt.trim()) throw new Error('IM worker requires a system prompt')
   const dir = chatDirectory(responseRoot, conversationId, true)
   const patch = path.join(dir, 'worker.patch.yml')
   const unlock = await lockStartup(dir)
@@ -64,13 +65,11 @@ export async function prepareWorker({ cwd, responseRoot, conversationId, profile
     // The bot may have left a group while this task waited in the queue.
     if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('IM workspace removed')
     const rows = selection ? workerPatch(profile, selection) : []
-    if (systemPrompt) {
-      const file = path.join(dir, 'prompt.md')
-      replace(file, systemPrompt)
-      rows.push({ insert: [{
-        id: 'im-task-prompt', name: new URL('./headless-prompt.js', import.meta.url).href, config: { file, ...(monitor ? {selection} : {}) },
-      }] })
-    }
+    const file = path.join(dir, 'prompt.md')
+    replace(file, systemPrompt)
+    rows.push({ insert: [{
+      id: 'im-task-prompt', name: new URL('./headless-prompt.js', import.meta.url).href, config: { file, ...(monitor ? {selection} : {}) },
+    }] })
     replace(patch, JSON.stringify(rows))
     return {
       patch,

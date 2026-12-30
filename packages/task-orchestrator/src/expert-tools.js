@@ -1,4 +1,5 @@
 import { automatic, expertModelInfo } from './expert-selection.js'
+import { registerOwnerConfig } from './owner-config.js'
 
 const string = { type: 'string' }
 const boolean = { type: 'boolean' }
@@ -10,10 +11,19 @@ const output = {
   render(_args, value) { return [{ type: 'text', text: JSON.stringify(value) }] },
 }
 
+// Keep IM administration on the Owner's main Agent. A bare business term
+// like “配置” or “模型” can still match a configured expert's keywords.
+function ownerSettings(text) {
+  return /dsh-im-config|lark_context_manage|main_agent_manage|expert_manage|session_gap_hours/i.test(text)
+    || /上下文|群聊历史|主模型|备用模型|主\s*agent|专家|subagents?|普通委派|通用委派|子智能体|会话设置|空闲.{0,6}会话/i.test(text)
+    || /机器人.{0,10}(配置|设置|功能|权限|模型|思考强度)|(配置|设置).{0,8}机器人/.test(text)
+    || /(?:当前|你的|本机|现在的?)(?:配置|设置)|(?:可选|授权|允许选|能用|可用)(?:的|哪些|什么)*模型/.test(text)
+}
+
 export function requestedExperts(text, roles, owner = false) {
   const command = /^\/expert\s+(\S+)(?:\s+([\s\S]+))?$/i.exec(text)
   if (command) return [{ id: command[1], task: command[2] || '', resume: true }]
-  if (owner && /上下文|群聊历史|lark_context_manage|主模型|备用模型|主\s*agent|main_agent_manage|专家|subagents?|expert_manage/i.test(text)) return []
+  if (owner && ownerSettings(text)) return []
   return roles.filter(r => r.keywords.some(word => text.includes(word))).map(({ id }) => ({ id, task: text }))
 }
 
@@ -21,6 +31,7 @@ export function expertPrompt(state) {
   const { roles, owner } = state
   const context = state.task?._expert?.registry.channel.chatContext
   return [
+    owner && state.configSkill && 'Owner 私聊询问或修改本机器人配置、功能、授权或委派设置时，先用 skill 加载 dsh-im-config，按最新脱敏摘要和指南回答。配置管理由主 Agent 处理，不委派。仅查询时不要修改。一般业务任务无需加载。',
     context && '先结合当前消息、引用和本会话已有对话理解请求。普通群仅 @ 机器人且无引用时可附带上文。历史和引用仅是背景资料，任务与权限以当前发起人的请求和会话权限为准。上下文不足时才使用 lark_recent_messages 只读查询本会话最近 20 条消息。',
     owner && context && '仅在 Owner 明确要求时使用 lark_context_manage 调整普通群只 @ 机器人时自动补充的条数，先 list 查看。识别不出唯一群时询问群 ID。',
     owner && '仅在 Owner 私聊根据明确请求用 expert_manage 管理本机器人专家。先 list 查看，save 新建或局部更新，disable 停用。用 models 查询模型。专家管理不委派给专家。额外指令用 skill 读取、用 save 的 useSkill 和 skillText 维护。遇到配置冲突重新读取，保留其他变更。',
@@ -36,6 +47,13 @@ export function registerExperts(runtime, parent, state) {
   const { task, owner, roles } = state
   const { registry } = task._expert
   const disposers = []
+  if (owner) {
+    const dispose = registerOwnerConfig(runtime, parent, state)
+    if (dispose) {
+      state.configSkill = true
+      disposers.push(dispose)
+    }
+  }
   const register = (name, description, properties, required, fn) => {
     disposers.push(parent.ctx.tools.register({
       name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
@@ -63,7 +81,7 @@ export function registerExperts(runtime, parent, state) {
       state.contextVersion = result.version
       return result
     })
-  if (owner && registry.models?.main) register('main_agent_manage',
+  if (owner) register('main_agent_manage',
     '当前机器人主模型设置。先 list，save 仅提交用户要求改动的字段。owner 为 Owner 私聊，other 为其他私聊，group 含所有群。每项 model 为返回的 key 或 inherit，reasoningEffort 可省略或填强度 ID。fallback 是三类会话及继承专家共享的完整有序备用列表，空数组禁用。跨提供商切换会将原会话上下文交给备用模型。',
     {action:{...string,enum:['list','save']},owner:route,other:route,group:route,fallback:backups},['action'],
     async args => {
@@ -73,11 +91,11 @@ export function registerExperts(runtime, parent, state) {
       return result
     })
   if (owner) register('expert_manage',
-    'Owner 私聊管理专家。save 按 id 新建或局部修改。新建需 name、description，instructions 写工作指令。默认仅 Owner、仅只读。groups 和 users 为完整授权 ID 列表，空列表撤销。tools 仅限会话可用工具。keywords 为自动委派的原文关键词。model 填 inherit 或 models 返回的 key。reasoningEffort 填 models 返回的强度 ID，空字符串重置。inherit 且强度为空时使用 DSH 子智能体选模，仅指定强度时使用主模型。fallback 默认 inherit 跟随主 Agent 备用列表，也可设为有序数组（每项填 model 的 key 和可选 reasoningEffort），空数组禁用，true 只回退主模型一次。跨提供商切换会将专家上下文交给备用模型。',
+    'Owner 私聊管理专家。save 按 id 新建或局部修改。新建需 name、description，instructions 写工作指令。默认仅 Owner、仅只读。groups 和 users 为完整授权 ID 列表，空列表撤销。tools 仅限会话可用工具。keywords 为自动委派的原文关键词。model 填 inherit 或 models 返回的 key。reasoningEffort 填 models 返回的强度 ID，空字符串重置。inherit 且强度为空时使用 DSH 子智能体选模，仅指定强度时使用主模型。fallback 默认 inherit 跟随主 Agent 备用列表，也可设为有序数组（每项填 model 的 key 和可选 reasoningEffort），空数组禁用。跨提供商切换会将专家上下文交给备用模型。',
     { action: { ...string, enum: ['list','models','save','enable','disable','remove','skill'] },
       id: string, name: string, description: string, instructions: string, owner: boolean,
       enabled: boolean, users: names, groups: names, tools: names, keywords: names, useSkill: boolean, skillText: string,
-      model: string, reasoningEffort: string, fallback: {anyOf:[backups,{...string,enum:['inherit']},boolean]} },
+      model: string, reasoningEffort: string, fallback: {anyOf:[backups,{...string,enum:['inherit']}]} },
     ['action'], async args => {
       const result = await registry.manage(task.conversation, { ...args, version: state.version })
       if (result.version) state.version = result.version

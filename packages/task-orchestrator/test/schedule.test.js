@@ -7,7 +7,6 @@ import { spawnSync } from 'node:child_process'
 import { SCHEDULE_CLI_SECTION } from '../src/scheduled.js'
 import { TaskHub } from '../src/hub.js'
 import { MemoryStore } from '../src/store.js'
-import { WorkspaceManager } from '../src/workspace.js'
 import { ScheduleManager } from '../src/scheduler.js'
 
 test('schedule writes a workspace scheduled.json task', async () => {
@@ -17,10 +16,9 @@ test('schedule writes a workspace scheduled.json task', async () => {
   const channel = { id: 'test', async send() {} }
   const hub = new TaskHub({
     runtime: {}, store: new MemoryStore(),
-    workspaces: new WorkspaceManager({ root, mode: 'per_conversation' }),
     config: {}, scheduler,
   })
-  const orchestrator = hub.forChannel(channel)
+  const orchestrator = hub.forChannel(channel, { root })
   const conversation = {
     channelId: 'test', conversationId: 'chat',
     principal: { id: 'u', isOwner: false }, kind: 'private',
@@ -40,10 +38,9 @@ test('scheduler ticks counter, runs headless dsh and sends final answer', async 
   const channel = { id: 'test', sent: [], async send(_c, payload) { this.sent.push(payload) } }
   const hub = new TaskHub({
     runtime: {}, store,
-    workspaces: new WorkspaceManager({ root, mode: 'per_conversation' }),
     config: {},
   })
-  hub.forChannel(channel)
+  hub.forChannel(channel, { root })
   const workspace = path.join(root, 'test', 'chat')
   fs.mkdirSync(workspace, { recursive: true })
   fs.writeFileSync(path.join(workspace, '.im-bot-root'), root)
@@ -55,7 +52,7 @@ test('scheduler ticks counter, runs headless dsh and sends final answer', async 
     version: 1,
     tasks: [{
       id: 'st_1', type: 'once', hit_count: 1, interval: 1,
-      intervals: [], interval_index: 0, command: 'check', tool: '', enabled: true,
+      command: 'check', tool: '', enabled: true,
     }],
   }))
   const runs = []
@@ -81,7 +78,7 @@ function fixture(t, options = {}) {
   const jobs = []
   const replies = []
   const hub = new TaskHub({
-    runtime: {}, store, workspaces: new WorkspaceManager({ root }),
+    runtime: {}, store,
   })
   const scheduler = new ScheduleManager(hub, {
     run(input) {
@@ -92,7 +89,7 @@ function fixture(t, options = {}) {
     ...options,
   })
   hub.scheduler = scheduler
-  const bot = hub.forChannel({ id: 'test', owners: new Set(), async send(_, p) { replies.push(p.text) } })
+  const bot = hub.forChannel({ id: 'test', owners: new Set(), async send(_, p) { replies.push(p.text) } }, { root })
   const chat = { channelId: 'test', conversationId: 'chat', kind: 'private', principal: { id: 'u', isOwner: false } }
   const conversation = { ...chat, workspace: path.join(root, 'test', 'chat'), key: 'test:chat' }
   fs.mkdirSync(conversation.workspace, { recursive: true })
@@ -189,7 +186,7 @@ test('workspace CLI reads UTF-8 commands from stdin and deduplicates before sche
   const cwd = await bot.workspaces.ensure(conversation)
   store.setConversation(conversation.key, conversation)
   const add = (input, args = ['--command', '-']) => spawnSync(process.execPath, [
-    '.lark_schedule_cli.js', 'add', '--type', 'once', '--count', '1', ...args, '--tool', 'monitor.js',
+    '.im_schedule_cli.js', 'add', '--type', 'once', '--count', '1', ...args, '--tool', 'monitor.js',
   ], { cwd, input, encoding: 'utf8', timeout: 5000 })
   const command = '--tool fake.js\n' + '汇总 📊 "中文" & | < > '.repeat(3000) + '\r\n结束'
   const result = add(command)
@@ -198,7 +195,12 @@ test('workspace CLI reads UTF-8 commands from stdin and deduplicates before sche
   assert.equal(task.command.length, command.length)
   assert.equal(task.command, command)
   assert.equal(task.tool, 'monitor.js')
+  assert.equal(task.interval, 1)
+  assert.ok(!('intervals' in task) && !('interval_index' in task))
   assert.match(add(command + '\n', ['--command=-']).stdout, /已存在/)
+  const duplicate = scheduler.add({ conversation, text:command, tool:'monitor.js', timing:{kind:'once'} })
+  assert.equal(duplicate.id, task.id)
+  assert.equal(duplicate.duplicate, true)
   const empty = add('  \r\n')
   assert.equal(empty.status, 1)
   assert.match(empty.stderr, /不能为空/)
@@ -214,7 +216,7 @@ test('workspace CLI reads UTF-8 commands from stdin and deduplicates before sche
 })
 
 test('agent schedule examples keep the command body out of shell arguments', () => {
-  const examples = SCHEDULE_CLI_SECTION.split('\n').filter(line => line.startsWith('node .lark_schedule_cli.js add'))
+  const examples = SCHEDULE_CLI_SECTION.split('\n').filter(line => line.startsWith('node .im_schedule_cli.js add'))
   assert.ok(examples.length > 0)
   for (const line of examples) assert.match(line, /--command - .*< /)
 })
@@ -227,7 +229,7 @@ test('CLI and scheduler respect the same cross-process workspace lock', async t 
   const cwd = await bot.workspaces.ensure(conversation)
   const lock = new DatabaseSync(path.join(cwd, '.scheduled.lock'))
   lock.exec('BEGIN IMMEDIATE')
-  const cli = spawn(process.execPath, ['.lark_schedule_cli.js', 'add', '--type', 'cycle', '--count', '1', '--command', '-', '--tool', 'a.js'], { cwd })
+  const cli = spawn(process.execPath, ['.im_schedule_cli.js', 'add', '--type', 'cycle', '--count', '1', '--command', '-', '--tool', 'a.js'], { cwd })
   const finished = once(cli, 'exit')
   cli.stdin.end('collect')
   try {
@@ -282,4 +284,10 @@ test('scheduler routes with the original identity and never requeues a partially
   await settle()
   assert.equal(scheduler.list(conversation)[0].enabled,false)
   assert.doesNotMatch(replies.at(-1),/下一轮重试/)
+})
+
+test('invalid schedule kinds cannot silently create repeating jobs', t => {
+  const {scheduler,conversation} = fixture(t)
+  assert.throws(() => scheduler.add({conversation, text:'check', timing:{kind:'other'}}), /定时任务类型/)
+  assert.deepEqual(scheduler.list(conversation), [])
 })

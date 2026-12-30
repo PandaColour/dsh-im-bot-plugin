@@ -1,4 +1,3 @@
-import os from 'node:os'
 import path from 'node:path'
 import { WecomChannel, resolveWecomUser } from './src/channel.js'
 import { AdminServer, loadSettings, registerAdminRoutes } from '../task-orchestrator/src/admin.js'
@@ -7,25 +6,23 @@ import { WorkspaceManager } from '../task-orchestrator/src/workspace.js'
 export const name = 'dsh-bot-wecom'
 export const inject = ['tasks']
 
-export function apply(ctx, config = {}) {
-  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-  const root = config.root || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web')
+export function apply(ctx, { root }) {
   const settingsFile = path.join(root, 'bot-wecom.json')
   const defaults = {
-    responseRoot: config.responseRoot || path.join(root, 'wecom'),
-    corpId: config.corpId || '',
-    corpSecret: config.corpSecret || '',
-    agentId: config.agentId || '',
-    token: config.token || '',
-    encodingAESKey: config.encodingAESKey || '',
-    owners: config.owners || [],
-    ownerNames: config.ownerNames || '',
-    groupReplyOn: config.group?.replyOn || config.groupReplyOn || 'mention',
-    host: config.host || '0.0.0.0',
-    port: config.port || 3001,
-    path: config.path || '/wecom',
-    apiBase: config.apiBase || 'https://qyapi.weixin.qq.com',
-    enabled: config.enabled !== false,
+    responseRoot: path.join(root, 'wecom'),
+    corpId: '',
+    corpSecret: '',
+    agentId: '',
+    token: '',
+    encodingAESKey: '',
+    owners: [],
+    ownerNames: [],
+    groupReplyOn: 'mention',
+    host: '0.0.0.0',
+    port: 3001,
+    path: '/wecom',
+    apiBase: 'https://qyapi.weixin.qq.com',
+    enabled: false,
   }
   let settings = loadSettings(settingsFile, defaults)
   let channel = null
@@ -40,17 +37,15 @@ export function apply(ctx, config = {}) {
       agentId: settings.agentId,
       token: settings.token,
       encodingAESKey: settings.encodingAESKey,
-      owners: settings.owners || [],
-      replyOn: settings.groupReplyOn === 'all' ? 'all' : 'mention',
+      owners: settings.owners,
+      replyOn: settings.groupReplyOn,
       host: settings.host || '0.0.0.0',
       port: settings.port || 3001,
       path: settings.path || '/wecom',
       apiBase: settings.apiBase || 'https://qyapi.weixin.qq.com',
     })
-    const task = ctx.tasks.forChannel(next, {
-      root: settings.responseRoot,
-      mode: 'per_conversation',
-    })
+    const task = ctx.tasks.forChannel(next, { root: settings.responseRoot })
+    orchestrator = task
     next.on('message', message => {
       task.handleIncoming(message).catch(error => {
         console.error('[dsh-bot-wecom] handle message failed:', error)
@@ -61,8 +56,7 @@ export function apply(ctx, config = {}) {
   }
 
   channel = createChannel()
-  orchestrator = channel ? ctx.tasks.forChannel(channel) : null
-  if (channel && settings.enabled !== false) channel.start().catch(error => console.error('[dsh-bot-wecom] start failed:', error))
+  if (channel && settings.enabled === true) channel.start().catch(error => console.error('[dsh-bot-wecom] start failed:', error))
 
   const admin = new AdminServer({
     file: settingsFile,
@@ -100,12 +94,11 @@ export function apply(ctx, config = {}) {
     onSave: async next => {
       settings = next
       if (orchestrator && next.responseRoot) {
-        orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot, mode: 'per_conversation' })
+        orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot })
       }
       if (!channel && next.corpId && next.corpSecret && next.agentId && next.token && next.encodingAESKey) {
         channel = createChannel()
-        orchestrator = ctx.tasks.forChannel(channel)
-        if (next.enabled !== false) await channel.start()
+        if (next.enabled === true) await channel.start()
       } else if (channel) {
         channel.applySettings({
           corpId: next.corpId,
@@ -113,13 +106,13 @@ export function apply(ctx, config = {}) {
           agentId: next.agentId,
           token: next.token,
           encodingAESKey: next.encodingAESKey,
-          owners: Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean),
-          replyOn: next.groupReplyOn === 'all' ? 'all' : 'mention',
+          owners: next.owners,
+          replyOn: next.groupReplyOn,
           host: next.host,
           port: next.port,
           path: next.path,
         })
-        if (next.enabled !== false) await channel.restart()
+        if (next.enabled === true) await channel.restart()
       }
     },
   })
@@ -131,5 +124,3 @@ export function apply(ctx, config = {}) {
     if (channel) await channel.stop()
   })
 }
-
-export { WecomChannel } from './src/channel.js'

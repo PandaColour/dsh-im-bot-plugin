@@ -38,8 +38,7 @@ function looksPath(value) {
 }
 
 function makePolicy(hub, exec) {
-  const session = exec?.agent?.session
-  const cwd = session?.header?.cwd || session?.meta?.cwd || session?.cwd
+  const cwd = exec?.agent?.session?.header?.cwd
   if (!cwd) return null
   let root = ''
   try { root = fs.readFileSync(path.join(cwd, '.im-bot-root'), 'utf8').trim() } catch { return null }

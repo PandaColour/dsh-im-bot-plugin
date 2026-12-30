@@ -4,17 +4,20 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { ExpertRegistry } from '../src/experts.js'
+import { modelKey, ModelRoutes } from '../src/model-routes.js'
 
 const owner = { kind: 'private', conversationId: 'dm', principal: { id: 'admin', isOwner: true } }
 const group = { kind: 'group', conversationId: 'team', principal: { id: 'admin', isOwner: true } }
 const other = { kind: 'private', conversationId: 'user', principal: { id: 'user', isOwner: false } }
 const config = { action: 'save', id: 'audit', name: '审查', description: '检查报表', instructions: '提供证据' }
+const primary = { provider: 'p', model: 'm', name: '演示', efforts: [{ id: 'high' }] }
+const primaryKey = modelKey(primary)
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'experts-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const channel = { id: 'lark', profile: 'bot', owners: new Set(['admin']) }
-  const models = { async catalog() { return { models: [{ provider: 'p', model: 'm', efforts: [{ id: 'high' }] }] } } }
+  const models = { main: { fallback: () => [] }, async catalog() { return { models: [primary] } } }
   const registry = new ExpertRegistry(dir, channel, models)
   return { dir, registry, channel }
 }
@@ -47,9 +50,10 @@ test('only the live owner DM can manage, default empty and grants are reloaded p
 
 test('expert validation preserves previous data, uses Web catalog, rejects malformed or linked files', async t => {
   const { registry, dir } = fixture(t)
-  await registry.manage(owner, { ...config, model: 'm', reasoningEffort: 'high' })
+  await registry.manage(owner, { ...config, model: primaryKey, reasoningEffort: 'high' })
   assert.deepEqual(registry.list(owner)[0].model, { provider: 'p', model: 'm', reasoningEffort: 'high' })
-  for (const patch of [{ id: '../bad' }, { id: '__proto__' }, { model: 'missing' },
+  for (const patch of [{ id: '../bad' }, { id: '__proto__' }, { model: 'missing' }, { model: primary.model },
+    { model: primary.name }, { fallback:true }, { fallback:false },
     { tools: ['expert_manage'] }, { tools: ['delegate'] }, { tools: ['send_message'] }, { groups: 'team' }, { reasoningEffort: 'fake' }]) {
     await assert.rejects(registry.manage(owner, { ...config, ...patch }))
   }
@@ -63,6 +67,18 @@ test('expert validation preserves previous data, uses Web catalog, rejects malfo
   fs.symlinkSync(path.join(dir, 'secret'), file)
   await assert.rejects(registry.manage(owner, config))
   assert.equal(fs.readFileSync(path.join(dir, 'secret'), 'utf8'), 'subagents: {}')
+})
+
+test('only an ordered list can override shared backups in the expert file', async t => {
+  const {registry} = fixture(t)
+  await registry.manage(owner, config)
+  const subagents = registry.read()
+  for (const fallback of [false,true]) {
+    subagents.audit.fallback = fallback
+    fs.writeFileSync(registry.file, JSON.stringify({account:registry.account,subagents}))
+    assert.throws(() => registry.read(), /备用模型列表无效/)
+    assert.deepEqual(registry.list(owner), [])
+  }
 })
 
 import { ExpertRuntime } from '../src/expert-runtime.js'
@@ -81,7 +97,7 @@ function runtimeFixture(t) {
       const done = Promise.withResolvers()
       calls.push({ ...spec, done })
       const child = { id: spec.childId, session: { header: { parentSession: spec.parent.id, origin: 'subagent' } },
-        ctx: { tools: { getAll: parent.ctx.tools.getAll, restrict() {}, guard(fn) { guards.set(spec.childId, fn) } } } }
+        ctx: { on() {}, tools: { getAll: parent.ctx.tools.getAll, restrict() {}, setRoot() {}, guard(fn) { guards.set(spec.childId, fn) } } } }
       events['agent/created']({ agent: child })
       return { result: done.promise }
     },
@@ -91,6 +107,7 @@ function runtimeFixture(t) {
     },
   }
   const ctx = { get: name => name === 'subagents' ? subagents : undefined, on(key, fn) { events[key] = fn } }
+  registry.models.routes = new ModelRoutes(ctx)
   const service = new ExpertRuntime(ctx, hub)
   let number = 0
   function job(actor = owner, agent = parent) {
@@ -186,6 +203,7 @@ test('only IM actors see tools, explicit routing and hot disable apply to existi
   assert.ok(tools.has('delegate'))
   assert.match(section.text(), /@general/)
   const manage = tools.get('expert_manage')
+  assert.deepEqual(manage.parameters.properties.fallback.anyOf.map(option=>option.type), ['array','string'])
   await manage.execute({ ...config, groups: ['team'], keywords: ['查月报'] }, { agent: parent })
   const { version } = await manage.execute({ action:'list' }, { agent:parent })
   await registry.saveFromWeb({ version, action:'save', id:'audit', instructions:'Web 新指令' }, () => {})
@@ -233,22 +251,25 @@ test('multiple writers in one job queue, revoke takes effect before another tool
 
 test('model fallback runs once on a provider failure, never replays writes', async t => {
   const { service, job, calls, done, parent, registry, events, guards } = runtimeFixture(t)
-  await registry.manage(owner, { ...config, tools: ['write'], model: 'm', fallback: true })
+  const backup = {provider:'backup', model:'backup-model'}
+  registry.models.catalog = async () => ({models:[primary,backup]})
+  await registry.manage(owner, { ...config, tools: ['write'], model: primaryKey, fallback: [{model:modelKey(backup)}] })
   const pending = service.delegate(job(), parent, [{ id: 'audit', task: '更新' }])
   const step = () => new Promise(resolve => setImmediate(resolve))
   await step()
   const fail = async i => {
-    await events['agent/request-error']({ agent: { id: calls[i].childId }, failure: { code: 'SERVER' } }, () => {})
+    await events['agent/request-finish']({ agent: { id: calls[i].childId }, config:{provider:'p'},
+      signal:new AbortController().signal, reason:{kind:'error',failure:{code:'SERVER'}} }, () => {})
     calls[i].done.resolve({ stopReason: 'error' })
     await step()
   }
   assert.equal(calls[0].agentOptions.model, 'm')
   await fail(0)
   assert.equal(calls.length, 2)
-  assert.equal(calls[1].agentOptions, undefined)
+  assert.deepEqual(calls[1].agentOptions, backup)
   done(1)
   assert.equal((await pending)[0].status, 'completed')
-  service.routes.now = () => Date.now() + 31000 // transient cooldown has elapsed
+  registry.models.routes.now = () => Date.now() + 31000 // transient cooldown has elapsed
   const next = service.delegate(job(), parent, [{ id: 'audit', task: '更新', resume:true }])
   await step()
   assert.equal(calls[2].agentOptions?.model, 'm')
@@ -307,7 +328,7 @@ test('an expert may inherit the main model but override effort, change it and re
   await run(1, undefined)
   model = { ...model, reasoningEffort:'high' }
   await run(2, undefined)
-  await registry.manage(owner, { ...config, model:'m', reasoningEffort:'high' })
+  await registry.manage(owner, { ...config, model:primaryKey, reasoningEffort:'high' })
   await run(3, model)
   await assert.rejects(registry.manage(owner, { ...config, model:'inherit', reasoningEffort:'invalid' }), /思考强度/)
 })
@@ -358,7 +379,7 @@ test('creating an expert never replaces a retained skill that appeared during mo
     fs.writeFileSync(file, '需要保留')
     return catalog()
   }
-  await assert.rejects(registry.manage(owner, { ...config, model:'m', useSkill:true, skillText:'新指令' }))
+  await assert.rejects(registry.manage(owner, { ...config, model:primaryKey, useSkill:true, skillText:'新指令' }))
   assert.equal(fs.readFileSync(file,'utf8'), '需要保留')
   assert.deepEqual(registry.read(), {})
 })
@@ -378,7 +399,7 @@ test('experts share ordered backups and skip routes already exhausted by the cur
   await step()
   assert.equal(calls[0].agentOptions,undefined)
   assert.equal(typeof events['agent/request-finish'],'function')
-  await events['agent/request-finish']({agent:{id:calls[0].childId},config:{provider:'b'},
+  await events['agent/request-finish']({agent:{id:calls[0].childId},config:{provider:'b'},signal:new AbortController().signal,
     reason:{kind:'error',failure:{code:'AUTH'}}},()=>{})
   calls[0].done.resolve({stopReason:'error'})
   await step()
@@ -387,7 +408,7 @@ test('experts share ordered backups and skip routes already exhausted by the cur
   assert.equal((await pending)[0].status,'completed')
   assert.equal(task.experts.audit.fallback,true)
   assert.match([...task._expertRouteNotices][0],/专家.*已切换至 c/)
-  service.routes.now = () => Date.now() + 301000 // credentials recovered
+  registry.models.routes.now = () => Date.now() + 301000 // credentials recovered
   const [a,b,c]=await registry.manage(owner,{action:'models'})
   await registry.manage(owner,{...config,model:b.key,fallback:[{model:c.key,reasoningEffort:'max'},{model:a.key}]})
   const second=service.delegate(job(),parent,[{id:'audit',task:'固定相同模型'}])
@@ -398,7 +419,8 @@ test('experts share ordered backups and skip routes already exhausted by the cur
   await registry.manage(owner,{...config,fallback:[]})
   const stop=service.delegate(job(),parent,[{id:'audit',task:'禁止回退'}])
   await step()
-  await events['agent/request-error']({agent:{id:calls[3].childId},failure:{code:'SERVER'}},()=>{})
+  await events['agent/request-finish']({agent:{id:calls[3].childId},config:{provider:'b'},
+    signal:new AbortController().signal,reason:{kind:'error',failure:{code:'SERVER'}}},()=>{})
   calls[3].done.resolve({stopReason:'error'})
   assert.equal((await stop)[0].status,'blocked')
   assert.equal(calls.length,4)
@@ -513,8 +535,8 @@ test('fixed expert model or effort wins over both DSH default and delegation arg
   const {service, parent, settings, registry, calls, done, job} = await selectionFixture(t)
   settings.default = pro
   for (const [patch, expected] of [
-    [{model:'m',reasoningEffort:'high'}, parentRoute],
-    [{model:'m',reasoningEffort:''}, parentRoute],
+    [{model:primaryKey,reasoningEffort:'high'}, parentRoute],
+    [{model:primaryKey,reasoningEffort:''}, parentRoute],
     [{model:'inherit',reasoningEffort:'high'}, {reasoningEffort:'high'}],
   ]) {
     await registry.manage(owner, {...config,...patch})
@@ -664,7 +686,7 @@ test('no roles required for a temporary DSH-selected child, no config and no reu
 test('configured experts win on commands and keyword matches, even after revocation', async t => {
   const f = await selectionFixture(t)
   const {service, registry, parent, job, calls, done} = f
-  await registry.manage(owner,{...config,model:'m',reasoningEffort:'high',keywords:['核对月报'],groups:['team']})
+  await registry.manage(owner,{...config,model:primaryKey,reasoningEffort:'high',keywords:['核对月报'],groups:['team']})
   for (const command of ['核对月报金额','/expert audit 核对数字']) {
     const task = job(group)
     task.command = command
@@ -699,7 +721,7 @@ test('configured experts win on commands and keyword matches, even after revocat
 test('generic child is workspace scoped and cannot acquire role instructions or privileged tools', async t => {
   const f = await selectionFixture(t)
   const {service, registry, job, parent, calls, done, guards} = f
-  await registry.manage(owner,{...config,tools:['query_database'],instructions:'专有指令',model:'m'})
+  await registry.manage(owner,{...config,tools:['query_database'],instructions:'专有指令',model:primaryKey})
   await registry.manage(owner,{...config,id:'general',tools:['query_database']})
   const task = job(group)
   task.command = '分析用户增长数据'

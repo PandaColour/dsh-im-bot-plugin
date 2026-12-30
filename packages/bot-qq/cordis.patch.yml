@@ -1,9 +1,0 @@
-- insert:
-    - id: bot-qq
-      name: dsh-bot-qq
-      config:
-        appId: ''
-        clientSecret: ''
-        owners: []
-        privateGroups: []
-        groupReplyOn: mention

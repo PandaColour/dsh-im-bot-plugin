@@ -1,4 +1,3 @@
-import os from 'node:os'
 import path from 'node:path'
 import { QQChannel } from './src/channel.js'
 import { AdminServer, loadSettings, registerAdminRoutes } from '../task-orchestrator/src/admin.js'
@@ -7,20 +6,18 @@ import { WorkspaceManager } from '../task-orchestrator/src/workspace.js'
 export const name = 'dsh-bot-qq'
 export const inject = ['tasks']
 
-export function apply(ctx, config = {}) {
-  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-  const root = config.root || path.join(home, 'im-bot', process.env.DSH_PROFILE || 'web')
+export function apply(ctx, { root }) {
   const settingsFile = path.join(root, 'bot-qq.json')
   const defaults = {
-    responseRoot: config.responseRoot || path.join(root, 'qq'),
-    appId: config.appId || '',
-    clientSecret: config.clientSecret || '',
-    owners: config.owners || [],
-    privateGroups: config.privateGroups || [],
-    groupReplyOn: config.group?.replyOn || config.groupReplyOn || 'mention',
-    apiBase: config.apiBase || 'https://api.sgroup.qq.com',
-    tokenUrl: config.tokenUrl || 'https://bots.qq.com/app/getAppAccessToken',
-    enabled: config.enabled !== false,
+    responseRoot: path.join(root, 'qq'),
+    appId: '',
+    clientSecret: '',
+    owners: [],
+    privateGroups: [],
+    groupReplyOn: 'mention',
+    apiBase: 'https://api.sgroup.qq.com',
+    tokenUrl: 'https://bots.qq.com/app/getAppAccessToken',
+    enabled: false,
   }
   let settings = loadSettings(settingsFile, defaults)
   let channel = null
@@ -32,13 +29,13 @@ export function apply(ctx, config = {}) {
       id: 'qq',
       appId: settings.appId,
       clientSecret: settings.clientSecret,
-      owners: settings.owners || [],
-      privateGroups: settings.privateGroups || [],
-      replyOn: settings.groupReplyOn === 'all' ? 'all' : 'mention',
+      owners: settings.owners,
+      privateGroups: settings.privateGroups,
+      replyOn: settings.groupReplyOn,
       apiBase: settings.apiBase || defaults.apiBase,
       tokenUrl: settings.tokenUrl || defaults.tokenUrl,
     })
-    const task = ctx.tasks.forChannel(next, { root: settings.responseRoot, mode: 'per_conversation' })
+    const task = ctx.tasks.forChannel(next, { root: settings.responseRoot })
     orchestrator = task
     next.on('message', message => task.handleIncoming(message).catch(error => {
       console.error('[dsh-bot-qq] handle message failed:', error)
@@ -49,7 +46,7 @@ export function apply(ctx, config = {}) {
   }
 
   channel = createChannel()
-  if (channel && settings.enabled !== false) channel.start().catch(error => console.error('[dsh-bot-qq] start failed:', error))
+  if (channel && settings.enabled === true) channel.start().catch(error => console.error('[dsh-bot-qq] start failed:', error))
 
   const admin = new AdminServer({
     file: settingsFile,
@@ -79,20 +76,20 @@ export function apply(ctx, config = {}) {
     onSave: async next => {
       settings = next
       if (orchestrator && next.responseRoot) {
-        orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot, mode: 'per_conversation' })
+        orchestrator.workspaces = new WorkspaceManager({ root: next.responseRoot })
       }
       if (!channel && next.appId && next.clientSecret) {
         channel = createChannel()
-        if (channel && next.enabled !== false) await channel.start()
+        if (channel && next.enabled === true) await channel.start()
       } else if (channel) {
         channel.applySettings({
           appId: next.appId,
           clientSecret: next.clientSecret,
-          owners: Array.isArray(next.owners) ? next.owners : String(next.owners || '').split(',').map(x => x.trim()).filter(Boolean),
-          privateGroups: Array.isArray(next.privateGroups) ? next.privateGroups : String(next.privateGroups || '').split(',').map(x => x.trim()).filter(Boolean),
-          replyOn: next.groupReplyOn === 'all' ? 'all' : 'mention',
+          owners: next.owners,
+          privateGroups: next.privateGroups,
+          replyOn: next.groupReplyOn,
         })
-        if (next.enabled !== false) await channel.restart()
+        if (next.enabled === true) await channel.restart()
       }
     },
   })

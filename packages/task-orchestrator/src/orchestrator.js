@@ -4,7 +4,6 @@ import {
   TASK_TYPES,
   conversationKey,
   errorText,
-  messageText,
   nowIso,
 } from './contracts.js'
 import { answerPayload, FINAL_ANSWER_CORRECTION, parseFinalAnswer } from './final-answer.js'
@@ -122,7 +121,8 @@ export class TaskOrchestrator {
     const conversation = normalizeConversation(message)
     const key = conversationKey(conversation)
     if (this.store.markSeen(key, message.messageId)) return null
-    const original = messageText(message)
+    const original = message.text
+    if (typeof original !== 'string') return null
     const text = original.trim()
     if (!text) return null
     const historySeq = this.history?.record(this.channel, conversation, 'user', { text: original, messageId: message.messageId })
@@ -192,7 +192,7 @@ export class TaskOrchestrator {
     if ([TASK_STATUS.DONE, TASK_STATUS.FAILED, TASK_STATUS.CANCELED, TASK_STATUS.INTERRUPTED].includes(task.status)) {
       return task
     }
-    const next = this._update(task, {
+    const next = this._save(task, {
       status: TASK_STATUS.CANCELED,
       finishedAt: nowIso(this.clock),
       error: 'canceled',
@@ -243,29 +243,25 @@ export class TaskOrchestrator {
    * and remove its workspace so orphaned chat directories do not linger.
    */
   async handleGroupRemoved(event = {}) {
-    const channelId = String(event.channelId || this.channel?.id || '')
-    const conversationId = String(event.conversationId || event.chat_id || event.chatId || '')
-    if (!channelId || !conversationId) return null
+    const { channelId, conversationId } = event
+    if (channelId !== this.channel.id || !conversationId) return null
     let key
     try {
       key = conversationKey({ channelId, conversationId })
     } catch {
       return null
     }
+    const existing = this.store.getConversation(key)
+    if (existing && existing.kind !== 'group') return null
     for (const batch of this.pendingBatches.get(key) || []) batch.events.length = 0
     // Stop in-flight work immediately; otherwise cleanup would wait behind a
     // long-running message lane in _serial.
     await this._cancelConversationTasks(key)
     return this._serial(key, async () => {
       await this._cancelConversationTasks(key)
-      const binding = this.store.getConversation(key) || {}
-      const conversation = {
-        ...binding,
-        channelId,
-        conversationId,
-        kind: binding.kind || 'group',
-        principal: binding.principal || { id: '', isOwner: false },
-      }
+      const binding = this.store.getConversation(key)
+      if (binding && binding.kind !== 'group') return null
+      const conversation = { channelId, conversationId, kind: 'group' }
       let cleanup
       try {
         cleanup = await this.workspaces.remove(conversation)
@@ -370,8 +366,8 @@ export class TaskOrchestrator {
     const key = conversationKey(conversation)
     const requestedAt = Number(this.clock())
     const workspace = await this.workspaces.ensure(conversation, this.durationStats)
-    const binding = this.store.getConversation(key) || {}
-    if (binding.scheduleOnly || (!binding.key && !binding.sessionId)) {
+    const binding = this.store.getConversation(key)
+    if (!binding || binding.scheduleOnly) {
       await this.events?.dispatch({
         type: 'first_chat', chatId: conversation.conversationId, eventId: messageId,
         userId: conversation.principal.id, workspace,
@@ -539,7 +535,6 @@ export class TaskOrchestrator {
       delete binding.lastActiveMs
     }
     delete binding.pendingBranchJobId
-    delete binding.forkMode
     this.store.setConversation(key, {
       ...binding, workspace, sessionId: id, key, account: task.account, scheduleOnly: false,
       templateHash: template.hash, metadata: promptMetadata(conversation),
@@ -594,7 +589,7 @@ export class TaskOrchestrator {
       if (task.status !== TASK_STATUS.RUNNING) {
         return { ok: true, activated: false, reason: 'already_done', jobId: task.id, message: '任务已经完成' }
       }
-      const unavailable = !this.branch || this.branch.disabled
+      const unavailable = !this.branch
       if (unavailable || this.activeBranchCount(task.conversationKey) >= 5) {
         await this._notifyDelay(task)
         return { ok: !unavailable, activated: false, reason: unavailable ? 'unavailable' : 'branch_limit',
@@ -824,8 +819,6 @@ export class TaskOrchestrator {
     return task
   }
 
-  _update(task, patch) { return this._save(task, patch) }
-
   async _command(conversation, text) {
     const key = conversationKey(conversation)
     if (this.channel.id === 'lark' && /^\/quote(?:\s|$)/i.test(text)) {
@@ -898,17 +891,17 @@ export class TaskOrchestrator {
 }
 
 function normalizeConversation(message) {
-  const channelId = message.channelId
-  const conversationId = message.conversationId
+  const { channelId, conversationId, kind, principal } = message
+  if (!['private', 'group'].includes(kind) || !principal?.id) throw new Error('IM message requires a chat kind and principal')
   const id = conversationKey({ channelId, conversationId })
   return {
     channelId: String(channelId),
     conversationId: String(conversationId),
     key: id,
-    kind: message.kind || 'private',
+    kind,
     principal: {
-      id: String(message.principal?.id || message.senderId || 'anonymous'),
-      isOwner: message.kind !== 'group' && Boolean(message.principal?.isOwner),
+      id: String(principal.id),
+      isOwner: kind === 'private' && principal.isOwner === true,
     },
     metadata: message.metadata || {},
   }

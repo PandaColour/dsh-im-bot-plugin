@@ -19,7 +19,8 @@ test('parses a private text event', () => {
   })
   assert.equal(seen.length, 1)
   assert.equal(seen[0].text, 'hi')
-  assert.equal(seen[0].principal.isOwner, true)
+  assert.deepEqual(seen[0].principal, { id: 'u1', isOwner: true })
+  assert.equal('senderId' in seen[0], false)
   assert.equal(seen[0].kind, 'private')
 })
 
@@ -42,7 +43,7 @@ test('ignores group messages without mention', () => {
 })
 
 test('private-style group responds without mention', () => {
-  const channel = new LarkChannel({ id: 'lark', group: { privateGroups: ['oc_private'] } })
+  const channel = new LarkChannel({ id: 'lark', privateGroups: ['oc_private'] })
   channel.botOpenId = 'bot_1'
   const seen = []
   channel.on('message', message => seen.push(message))
@@ -151,7 +152,7 @@ test('group replies fall back to the bot name and to @name in the text', async (
 })
 
 test('replyOn all accepts group messages without a mention', async () => {
-  const channel = new LarkChannel({ id: 'lark', group: { replyOn: 'all' } })
+  const channel = new LarkChannel({ id: 'lark', replyOn: 'all' })
   const seen = []
   channel.on('message', message => seen.push(message))
   await channel._dispatch({

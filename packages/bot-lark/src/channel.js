@@ -49,7 +49,8 @@ export class LarkChannel extends EventEmitter {
     profile = '',
     larkCliHome = '',
     owners = [],
-    group = {},
+    privateGroups = [],
+    replyOn = 'mention',
     contextRoot,
     env = process.env,
     logFile = '',
@@ -59,8 +60,9 @@ export class LarkChannel extends EventEmitter {
     this.larkCli = larkCli
     this.profile = profile
     this.larkCliHome = larkCliHome
-    this.owners = new Set(owners)
-    this.group = { privateGroups: [], replyOn: 'mention', ...group }
+    this.owners = new Set(Array.isArray(owners) ? owners : [])
+    this.privateGroups = new Set(Array.isArray(privateGroups) ? privateGroups : [])
+    this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.chatContext = new LarkContext(this, contextRoot)
     this.env = { ...env }
     if (profile) this.env.LARK_CLI_PROFILE = profile
@@ -74,7 +76,7 @@ export class LarkChannel extends EventEmitter {
     this.failures = new Map()
   }
 
-  applySettings({ profile = this.profile, larkCli = this.larkCli, larkCliHome = this.larkCliHome, owners = [], group = {} } = {}) {
+  applySettings({ profile = this.profile, larkCli = this.larkCli, larkCliHome = this.larkCliHome, owners = [], privateGroups = [], replyOn = this.replyOn } = {}) {
     if (profile !== this.profile) {
       this.botOpenId = this.botName = ''
       this.botOpenIdRetryAt = 0
@@ -82,8 +84,9 @@ export class LarkChannel extends EventEmitter {
     this.profile = String(profile || '')
     this.larkCli = String(larkCli || 'lark-cli')
     this.larkCliHome = String(larkCliHome || '')
-    this.owners = new Set(owners)
-    this.group = { privateGroups: [], replyOn: 'mention', ...group }
+    this.owners = new Set(Array.isArray(owners) ? owners : [])
+    this.privateGroups = new Set(Array.isArray(privateGroups) ? privateGroups : [])
+    this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     if (this.profile) this.env.LARK_CLI_PROFILE = this.profile
     else delete this.env.LARK_CLI_PROFILE
     if (this.larkCliHome) this.env.LARK_CLI_HOME = this.larkCliHome
@@ -273,21 +276,20 @@ export class LarkChannel extends EventEmitter {
     const action = GROUP_EVENTS.get(type)
     if (action && event?.chat_id) {
       const [eventType, subject] = action
+      const conversationId = String(event.chat_id)
       const members = Array.isArray(event.users) ? event.users : []
       this.emit('group_event', {
-        type: eventType, subject, chatId: String(event.chat_id),
+        type: eventType, subject, chatId: conversationId,
         eventId: String(raw?.header?.event_id || raw?.event_id || ''),
         userIds: subject === 'member'
           ? members.map(user => user?.user_id?.open_id).filter(id => typeof id === 'string' && id)
           : [],
       })
-    }
-    if (type === 'im.chat.member.bot.added_v1') {
-      this.emit('group_added', { channelId: this.id, ...event })
-      return
-    }
-    if (type === 'im.chat.disbanded_v1' || type === 'im.chat.member.bot.deleted_v1') {
-      this.emit('group_removed', { channelId: this.id, type, ...event })
+      if (type === 'im.chat.member.bot.added_v1') {
+        this.emit('group_added', { channelId: this.id, conversationId })
+      } else if (type === 'im.chat.disbanded_v1' || type === 'im.chat.member.bot.deleted_v1') {
+        this.emit('group_removed', { channelId: this.id, conversationId, type })
+      }
       return
     }
     if (type !== 'im.message.receive_v1') return
@@ -302,9 +304,7 @@ export class LarkChannel extends EventEmitter {
     if (!chatId || !messageId || !senderId) return
     const isGroup = chatType === 'group'
     if (isGroup) {
-      const inPrivateGroup = (this.group.privateGroups || []).includes(chatId)
-      const replyOn = String(this.group.replyOn || 'mention')
-      if (!inPrivateGroup && replyOn !== 'all') {
+      if (!this.privateGroups.has(chatId) && this.replyOn !== 'all') {
         const mentions = message?.mentions || event?.mentions || []
         const byId = id => Boolean(id) && mentions.some(item => String(item?.id?.open_id || item?.id || '') === id)
         const byName = name => Boolean(name) && mentions.some(item => String(item?.name || '') === name)
@@ -347,7 +347,6 @@ export class LarkChannel extends EventEmitter {
       channelId: this.id,
       conversationId: chatId,
       messageId,
-      senderId,
       kind: isGroup ? 'group' : 'private',
       text,
       principal: { id: senderId, isOwner: !isGroup && this.owners.has(senderId) },

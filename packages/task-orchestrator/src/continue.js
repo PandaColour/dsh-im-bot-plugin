@@ -5,11 +5,8 @@ const FIRST_ROUND = '【本轮要求】先估算整个任务耗时。预计超�
 const PROMISE = /下一轮(?:我|会|再|先|继续|将|来)|稍后(?:给|回|补|查|发|处理|输出)|马上(?:给|回|查|跑|处理|输出)|待会(?:给|回|查|处理|输出)|(?:还在|仍在|正在)(?:处理|输出|运行|跑|执行)|处理中/u
 
 export function roundPolicy(channel, conversation, config) {
-  const groups = channel.group?.privateGroups ?? channel.privateGroups
-  const privateStyle = groups instanceof Set
-    ? groups.has(conversation.conversationId)
-    : Array.isArray(groups) && groups.includes(conversation.conversationId)
-  const requested = Number(config.maxContinueRounds ?? config.max_continue_rounds)
+  const privateStyle = channel.privateGroups?.has(conversation.conversationId)
+  const requested = Number(config.maxContinueRounds)
   const limit = Number.isFinite(requested) ? Math.min(10, Math.max(1, Math.trunc(requested))) : 5
   return { limit, groupHint: limit > 1 && conversation.kind === 'group' && !privateStyle }
 }

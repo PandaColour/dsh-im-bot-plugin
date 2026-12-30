@@ -54,5 +54,7 @@ test('WeCom group callback emits messages in both reply modes', () => {
   assert.equal(messages.length, 2)
   assert.equal(messages[0].kind, 'group')
   assert.equal(messages[0].conversationId, 'chat-1')
+  assert.deepEqual(messages[0].principal, {id:'user-1', isOwner:false})
+  assert.equal('senderId' in messages[0], false)
   assert.equal(wecom.replyOn, 'mention')
 })

@@ -459,7 +459,7 @@ window.__ModuleLoader__.load({
       const inherit = expert.model==='inherit'
       if (inherit && !expert.reasoningEffort) return '按 DSH 子智能体设置'
       if (inherit && mixedMain(data)) return '跟随主模型 · '+expert.reasoningEffort
-      const main = data.primary?.owner || {model:data.currentModel,reasoningEffort:data.currentEffort}
+      const main = data.primary.owner
       const model = data.models.find(m=>m.key===(inherit?main.model:expert.model))
       if (!expert.reasoningEffort && mixedMain(data) && model && Object.values(data.primary).some(r=>r.model===expert.model)) {
         return model.name+' · 按会话或模型默认强度'
@@ -589,13 +589,13 @@ window.__ModuleLoader__.load({
 
     const identityNames = {owner:'Owner 私聊',other:'其他用户私聊',group:'群聊'}
     const modelName = (models,m) => models.some(n=>n!==m&&n.name===m.name)&&m.source ? m.name+' · '+m.source : m.name
-    const mixedMain = data => new Set(Object.values(data.primary||{}).map(r=>JSON.stringify(r))).size>1
+    const mixedMain = data => new Set(Object.values(data.primary).map(r=>JSON.stringify(r))).size>1
 
     function RouteFields({data,row,update,prefix='',inheritLabel,exclude=[],expert=false}) {
       const {models,currentModel,currentEffort} = data
       const inherited = row.model==='inherit'
       const mixed = expert && mixedMain(data)
-      const main = expert && data.primary ? data.primary.owner : {model:currentModel,reasoningEffort:currentEffort}
+      const main = expert ? data.primary.owner : {model:currentModel,reasoningEffort:currentEffort}
       const options = key => {
         if(key==='inherit' && mixed){
           const available = Object.values(data.primary).flatMap(r=>models.find(m=>m.key===r.model)?.efforts||[])
@@ -711,12 +711,12 @@ window.__ModuleLoader__.load({
 
     function ExpertModels({data,draft,update}) {
       const fallback=draft.fallback
-      const mode = fallback===true ? 'parent' : fallback==='inherit' ? 'inherit' : fallback?.length ? 'custom' : 'off'
+      const mode = fallback==='inherit' ? 'inherit' : fallback.length ? 'custom' : 'off'
       const custom=mode==='custom'
       const change = rows => update({fallback:rows})
-      const initial = draft.previousBackups || (data.fallback?.length ? data.fallback : [{model:'',reasoningEffort:''}])
+      const initial = draft.previousBackups || (data.fallback.length ? data.fallback : [{model:'',reasoningEffort:''}])
       const switchTo = value => update({
-        fallback:value==='inherit'?'inherit':value==='parent'?true:value==='custom'?initial:[],
+        fallback:value==='inherit'?'inherit':value==='custom'?initial:[],
         previousBackups:custom?fallback:draft.previousBackups,
       })
       return h(React.Fragment,null,
@@ -728,12 +728,11 @@ window.__ModuleLoader__.load({
           : '未指定强度时，同一模型跟随主会话，跨模型使用模型默认强度。'),
         h('label',{className:'field'},'备用模型',
           h('select',{name:'fallbackMode',value:mode,onChange:e=>switchTo(e.target.value)},
-            h('option',{value:'inherit'},'继承主 Agent 备用列表（'+(data.fallback?.length||0)+'）'),
+            h('option',{value:'inherit'},'继承主 Agent 备用列表（'+data.fallback.length+'）'),
             h('option',{value:'custom'},'自定义备用列表'),
-            h('option',{value:'off'},'禁用自动回退'),
-            h('option',{value:'parent'},'仅回退到主模型一次'))),
+            h('option',{value:'off'},'禁用自动回退'))),
         custom && h(BackupList,{data,rows:fallback,change}),
-        mode==='inherit' && data.fallback?.length>0 && h('small',null,data.fallback.map(r=>data.models.find(m=>m.key===r.model)?.name||'不可用').join(' → ')))
+        mode==='inherit' && data.fallback.length>0 && h('small',null,data.fallback.map(r=>data.models.find(m=>m.key===r.model)?.name||'不可用').join(' → ')))
     }
 
     function ExpertEditor({channel,store,expert,copy,cancel}) {

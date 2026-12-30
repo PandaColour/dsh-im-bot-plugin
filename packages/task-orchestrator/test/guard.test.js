@@ -24,7 +24,7 @@ function fixture(isOwner = false) {
 }
 
 const exec = (cwd, name, args) => ({
-  name, arguments: args, agent: { id: 'session-a', session: { meta: { cwd } } },
+  name, arguments: args, agent: { id: 'session-a', session: { header: { cwd } } },
 })
 
 test('other can read own workspace but not sibling conversation', () => {
@@ -51,7 +51,7 @@ test('web agents without IM marker are not guarded', () => {
   assert.equal(judgeTool(exec(cwd, 'read', { file_path: '/etc/hosts' }), hub), null)
 })
 
-test('DSH 0.3 session header cwd requires a binding, and groups never inherit owner bypass', () => {
+test('a session header cwd requires a binding, and groups never inherit owner bypass', () => {
   const f = fixture(true)
   const request = { agent:{id:'a', session:{header:{cwd:f.cwd}}},name:'read',arguments:{path:f.other} }
   assert.equal(judgeTool(request, {conversationForSession:()=>null}),null)

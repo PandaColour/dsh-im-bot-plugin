@@ -17,7 +17,8 @@ test('QQ c2c event maps to an owner private conversation', () => {
   }, { id: 'event-1' })
   assert.equal(messages[0].kind, 'private')
   assert.equal(messages[0].conversationId, 'owner-1')
-  assert.equal(messages[0].principal.isOwner, true)
+  assert.deepEqual(messages[0].principal, { id: 'owner-1', isOwner: true })
+  assert.equal('senderId' in messages[0], false)
   assert.equal(messages[0].metadata.replyTo, 'msg-1')
 })
 
@@ -31,7 +32,8 @@ test('QQ group event requires the @ group event', () => {
   }, { id: 'event-2' })
   assert.equal(messages[0].kind, 'group')
   assert.equal(messages[0].conversationId, 'group-1')
-  assert.equal(messages[0].principal.isOwner, false)
+  assert.deepEqual(messages[0].principal, { id: 'member-1', isOwner: false })
+  assert.equal('senderId' in messages[0], false)
 })
 
 test('QQ group message without an @ is ignored in mention mode', () => {
@@ -63,7 +65,7 @@ test('QQ send uses the passive msg_id endpoint', async () => {
   qq._api = async (path, options) => { calls.push({ path, options }); return {} }
   await qq.send({
     kind: 'private', conversationId: 'user-1',
-    metadata: { qqScene: 'c2c', replyTo: 'msg-1' },
+    metadata: { replyTo: 'msg-1' },
   }, { text: 'reply' })
   assert.match(calls[0].path, /\/v2\/users\/user-1\/messages/)
   assert.equal(calls[0].options.body.msg_id, 'msg-1')

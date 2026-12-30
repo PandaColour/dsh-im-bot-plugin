@@ -6,7 +6,6 @@ import os from 'node:os'
 import { preparePrompt } from '../src/prompt.js'
 import { TaskHub } from '../src/hub.js'
 import { MemoryStore } from '../src/store.js'
-import { WorkspaceManager } from '../src/workspace.js'
 import { DshAgentRuntime } from '../src/dsh-runtime.js'
 import { ScheduleManager } from '../src/scheduler.js'
 
@@ -45,14 +44,13 @@ function fixture(t) {
     },
   }
   const runtime = new DshAgentRuntime(ctx)
-  const workspaces = new WorkspaceManager({ root })
-  const hub = new TaskHub({ runtime, store, workspaces })
+  const hub = new TaskHub({ runtime, store })
   runtime.hub = hub
   const channel = { id: 'lark', botName: '助手', owners: new Set(['admin']), async send() {} }
-  const bot = hub.forChannel(channel)
+  const bot = hub.forChannel(channel, { root })
   const group = { channelId: 'lark', conversationId: 'team', kind: 'group', principal: { id: 'admin', isOwner: true },
     metadata: { conversationTitle: '群一', senderName: '小明' } }
-  const workspace = workspaces.resolve(group)
+  const workspace = bot.workspaces.resolve(group)
   const send = async (conversation = group) => {
     await bot.handleIncoming({ ...conversation, text: '用户输入', messageId: 'm' + calls.length })
     return calls.at(-1)
@@ -88,9 +86,12 @@ test('templates are rendered per message without rotating on dynamic values and 
   assert.match(third.text, /规则 V2/)
   assert.equal((await send()).id, third.id)
   fs.unlinkSync(template)
+  fs.writeFileSync(path.join(workspace, 'system_prompt.md'), '旧目录模板')
   const fourth = await send()
   assert.notEqual(fourth.id, third.id)
-  assert.match(fourth.text, /共享模板/)
+  assert.doesNotMatch(fourth.text, /共享模板|旧目录模板/)
+  assert.match(fourth.text, /当前会话为 group/)
+  assert.match(fourth.text, /规则 V2/)
   assert.equal(firstChats, 1)
   assert.deepEqual(disposed, [first.id, third.id])
   assert.ok(store.getConversation('lark:team').templateHash)
@@ -144,9 +145,10 @@ test('scheduler re-renders task prompts at execution and does not expose chat co
 
 test('resume reads current template and trusts the configured bot root, never the workspace marker', async t => {
   const { workspace, root, base, group, store, send, resumed, bot } = fixture(t)
-  fs.writeFileSync(path.join(root, 'system_prompt.md'), '绑定模板 {{session_id}} {{now}}')
+  fs.writeFileSync(path.join(root, 'group/system_prompt.md'), '绑定模板 {{session_id}} {{now}}')
   fs.writeFileSync(path.join(base, 'system_prompt.md'), '其他机器人')
-  store.setConversation('lark:team', { ...group, key: 'lark:team', principal: { id: 'a', isOwner: false }, workspace, sessionId: 'existing' })
+  const prompt = preparePrompt({ responseRoot: root, workspace, conversation: group, channel: bot.channel })
+  store.setConversation('lark:team', { ...group, templateHash:prompt.hash, key: 'lark:team', principal: { id: 'a', isOwner: false }, workspace, sessionId: 'existing' })
   bot.workspaces.ensure = async () => {
     fs.mkdirSync(workspace, { recursive: true })
     fs.writeFileSync(path.join(workspace, '.im-bot-root'), base)
@@ -155,7 +157,6 @@ test('resume reads current template and trusts the configured bot root, never th
   const chat = await send()
   assert.deepEqual(resumed, ['existing'])
   assert.match(chat.text, /绑定模板 existing \d{4}-\d\d-\d\d \d\d:\d\d/)
-  const prompt = preparePrompt({ responseRoot: root, workspace, conversation: group, channel: bot.channel })
   assert.match(prompt.render('existing', new Date(2026, 0, 1, 8, 5)), /绑定模板 existing 2026-01-01 08:05/)
   assert.doesNotMatch(chat.text, /其他机器人/)
   assert.equal((await send()).id, 'existing')

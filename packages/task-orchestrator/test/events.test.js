@@ -7,7 +7,6 @@ import { BotEvents } from '../src/events.js'
 import { DshAgentRuntime } from '../src/dsh-runtime.js'
 import { TaskHub } from '../src/hub.js'
 import { MemoryStore } from '../src/store.js'
-import { WorkspaceManager } from '../src/workspace.js'
 
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'im-events-'))
@@ -36,10 +35,9 @@ test('first normal chat runs before the Agent, once per binding even after reloa
   const create = () => {
     const hub = new TaskHub({
       runtime, store, eventsRoot: path.join(dir, 'extensions'),
-      workspaces: new WorkspaceManager({ root: path.join(dir, 'spaces') }),
     })
     t.after(() => hub.shutdown())
-    return hub.forChannel({ id: 'lark', owners: new Set(['admin']), async send() {} })
+    return hub.forChannel({ id: 'lark', owners: new Set(['admin']), async send() {} }, { root: path.join(dir, 'spaces') })
   }
   const bot = create()
   assert.match(fs.readFileSync(bot.events.file, 'utf8'), /group_disband/)
@@ -79,9 +77,9 @@ test('event script reloads after a failed invocation and cannot write to unrelat
 
 test('only the configured owner in a private IM Agent receives the script path', t => {
   const runtime = new DshAgentRuntime({ agents: {}, on() {} })
-  runtime.hub = new TaskHub({ runtime, store: new MemoryStore(), workspaces: {}, eventsRoot: temp(t) })
+  runtime.hub = new TaskHub({ runtime, store: new MemoryStore(), eventsRoot: temp(t) })
   const owners = new Set(['admin'])
-  const bot = runtime.hub.forChannel({ id: 'lark', owners })
+  const bot = runtime.hub.forChannel({ id: 'lark', owners }, { root: temp(t) })
   const sections = []
   const owner = { channelId: 'lark', kind: 'private', principal: { id: 'admin', isOwner: true } }
   runtime.bindings.set('id', owner)

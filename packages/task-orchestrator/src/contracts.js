@@ -28,15 +28,6 @@ export function cleanId(value, label) {
   return text.replaceAll('/', '_').replaceAll(':', '_')
 }
 
-export function messageText(message) {
-  if (typeof message?.text === 'string') return message.text
-  const content = Array.isArray(message?.content) ? message.content : []
-  return content
-    .filter(block => block?.type === 'text' && typeof block.text === 'string')
-    .map(block => block.text)
-    .join('\n')
-}
-
 export function errorText(error) {
   return error instanceof Error ? error.message : String(error || 'unknown error')
 }

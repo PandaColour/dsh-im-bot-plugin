@@ -28,6 +28,7 @@
     "packages/*/index.js",
     "packages/*/src/*.js",
     "packages/task-orchestrator/bin",
+    "packages/task-orchestrator/skills/dsh-im-config/SKILL.md",
     "docs/im-web.md"
   ],
   "bin": {

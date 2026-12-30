@@ -1,191 +1,192 @@
 # Architecture
 
-> **Identity determines permissions and directories; capabilities are mounted per conversation.**
+**Identity determines permissions and directories. Each conversation gets
+its own capabilities.**
 
+## Package and host
+
+The `dsh-im` package runs in DSH 0.4. The default `web` profile and the
+optional `im` profile both use the Web interface. One installation registers
+the sidebar, the four channel adapters and one task hub for that profile.
 
 ```text
 Lark / WeCom / QQ / DingTalk
-     │
-     ▼
-dsh-bot-<channel>          channel adapter + DSH Web settings surface
-     │  IncomingMessage
-     ▼
-dsh-task-orchestrator      task state machine
-     │  agent/session
-     ▼
-DSH Host (ctx.agents, ctx.sessions)
+              │
+       channel adapters
+              │ normalized messages
+              ▼
+           TaskHub
+              ├── per-channel TaskOrchestrator → DshAgentRuntime → DSH Agents
+              └── ScheduleManager → headless DSH tasks
 ```
 
-## Channel adapter
+The adapters authenticate with each platform, receive and normalize events,
+map conversation IDs and send replies. The shared Web administration UI
+uses authenticated routes under `/api/im-bot/`. Each channel's start/stop
+control persists its enabled state independently. WeCom also needs an
+inbound callback endpoint.
 
-Each `dsh-bot-*` package owns one transport:
+The task hub owns conversation-to-session bindings, workspace allocation,
+task state, background handoff, cancellation and progress delivery. The
+runtime creates or resumes an Agent through `ctx.agents`, sends a follow-up
+and waits for `turn/end`. DSH's session log is the source of conversation
+history used by the Agent.
 
-- receive platform events;
-- verify the platform request;
-- normalize messages;
-- send text/files/cards;
-- map platform conversation ids;
-- expose a DSH Web settings surface, including a live status row and a Start/Stop switch that
-  disconnects only this transport and persists the choice in the channel's settings file;
-- expose a setup/doctor CLI.
+## State and directories
 
-It does not own task state, 5-minute switching, or branch fork jobs.
+Profile state lives below `$DSH_HOME/im-bot/<profile>/`.
 
-## Task orchestrator
+| Path | Contents |
+| --- | --- |
+| `bot-<channel>.json` | Channel credentials and settings, including the response root |
+| `models.json`, `main-agents.json` | IM and channel selections, chat-type overrides and ordered backup models |
+| `session-policy.json` | Idle timeout settings |
+| `orchestrator.json` | Conversation bindings, task records and message deduplication state |
+| `history.sqlite` | Chat history for the Web viewer and Lark quote preferences |
+| `extensions/<channel>/` | Event script, expert configuration and optional expert instructions |
+| `bots/<appId>/lark-cli-home/` | App-specific Lark CLI configuration |
 
-`dsh-task-orchestrator` is channel-neutral. It owns:
+The plugin creates each file when needed. The task store writes through a
+temporary file and an atomic rename. Use a single running service per
+profile. The `web` and `im` profiles share DSH resources if they use the
+same `DSH_HOME`.
 
-- conversation → session binding;
-- workspace allocation;
-- default and branch task state;
-- foreground timeout and fork;
-- branch binding to the next-turn session;
-- progress messages;
-- cancellation;
-- task listing.
-
-It works with an abstract runtime:
-
-```js
-runtime.start({ conversation, workspace, sessionId, text, fresh })
-runtime.cancel(sessionId)
-```
-
-The DSH adapter creates/resumes an Agent through `ctx.agents`, sends a
-follow-up message, and resolves the task at `turn/end`.
-
-## Managed lark-cli home
-
-Each Lark bot derives its own lark-cli home under
-`$DSH_HOME/im-bot/bots/<appId>/lark-cli-home`. Existing default lark-cli
-configuration is copied once when the app matches. Runtime and setup commands
-always set `LARK_CLI_HOME` and the app-id profile, so multiple bots do not share
-credentials or event-bus state.
-
-## Response root and prompt template
-
-Each bot has its own response root. Conversation workspaces live below it,
-and `system_prompt.md` at the root is injected into each Agent prompt. The
-per-conversation `.im-bot-root` marker points back to that root.
-
-`base-env/` under the response root seeds new other/group workspaces. Its
-contents are copied on first initialization only; owner workspaces are not
-seeded.
-
-## Workspace allocation
-
-The orchestrator creates a directory on the first message of a conversation:
+Each channel supplies its own `responseRoot`. For example, if Lark uses
+`/srv/lark-bot`, its files can look like this.
 
 ```text
-workspaceRoot/
+/srv/lark-bot/
+  base-env/
+  user/system_prompt.md
+  group/system_prompt.md
   lark/
-    oc_group/
-  wecom/
-    user_or_chat/
-  qq/
-    user_or_group/
+    oc_example/
+      .im-bot-root
+      .im_schedule_cli.js
+      personal_prompt.md
+      scheduled.json
+  state/prompts/oc_example/
+    prompt.md
+    worker.patch.yml
 ```
 
-`mode` can be `shared`, `per_principal`, or `per_conversation`.
-Owner paths are configured explicitly.
+Workspace paths use `<responseRoot>/<channel>/<conversation-id>/`.
+`base-env/` seeds new ordinary private and group workspaces once. Owner
+workspaces skip this initialization. The `.im-bot-root` marker records
+the response root. Template resolution trusts the channel configuration
+and the bound workspace.
 
-## State
+## Identity, prompt and access
 
-Runtime state is stored under:
+Explicitly configured Owners have administrative access in private chats.
+All group messages use the group's identity, including those sent by an
+Owner. The access guard checks the current IM binding and marker before
+applying workspace restrictions to ordinary private and group Agents.
+It checks filesystem operations, paths in commands and cross-chat
+`lark-cli` requests. The guard allows Owner private chats explicitly.
+Unbound native Web Agents retain their original behavior. Keep DSH's
+sandbox and permission policy configured independently of these checks.
+
+The plugin loads `user/system_prompt.md` for private chats and
+`group/system_prompt.md` for groups. A missing or empty template uses
+the built-in default. The conversation's `personal_prompt.md` adds local
+instructions. The current IM Agent receives its prompt sections, response
+format and tools. The runtime keeps the same template for continuations
+of one task and checks for changes on the next incoming request.
+
+For Owner private chats the Agent can load `dsh-im-config`. The scoped
+provider verifies the live task, account, identity and calling Agent on
+each lookup. The catalog holds metadata only. Loading the Skill builds a
+redacted summary from current settings.
+
+## Model routing and delegation
+
+The main Agent uses the first applicable model setting in this order.
+
+1. Owner private, other private or group override on the current channel
+2. Channel override
+3. IM default
+4. Web default of the current profile
+
+Eligible failures reported by DSH's `agent/request-finish` can trigger
+the next configured backup. Retries are limited to avoid replaying work
+with side effects. A different provider can receive the session context
+during failover.
+
+The Web editor and Owner management tools share each channel's expert
+registry. The caller's grants determine which experts can run. A fixed
+model or reasoning effort takes priority. Unconfigured experts and temporary
+`@general` subagents use DSH's native selection settings. The main Agent
+can request a permitted model, otherwise DSH's child default or the parent
+model applies. Experts can inherit the ordered backup list, specify their
+own list or disable backups with an empty list.
+
+## Native branch handoff
+
+A foreground task can call `branch_fork` or reach its five-minute
+per-round timeout. A conversation can have up to five active branches.
+At capacity the task stays in the foreground and sends a delay notice.
 
 ```text
-$DSH_HOME/im-bot/orchestrator.json
+Session A running
+  ├── finishes in foreground → send result
+  └── handoff → persist background task and pending ID
+         ├── release foreground queue and send one notice
+         ├── A succeeds first → restore A if still unclaimed
+         └── new request arrives first → claim ID and start B
+                 ├── copy completed history from A when possible
+                 └── otherwise start B with a fresh session
 ```
 
-The DSH session log remains the execution source of truth. The JSON store
-contains only conversation bindings and task metadata. Writes use an atomic
-temporary file + rename; no file lock is required for one Host process.
+Handoff itself never waits for a history copy. A successful unclaimed
+branch advances the idle clock to completion. A new request claims the
+pending ID before awaiting a copy. Once claimed, A can finish and send its
+result without overwriting B's binding. Failed, interrupted and canceled
+tasks cannot restore their sessions.
 
-## Admin and schedule
+For a live session, `sessionQuery.observeSession` supplies a stable view of
+the persisted events. The adapter finds the last completed turn boundary,
+calls `data.fork` and creates the child with `agents.createFromData`.
+Later events and synthetic recovery closers stay outside the copy.
+The child keeps the source identity, workspace and preset and receives
+the current IM prompt, tools and model selection. The adapter always
+releases the observation. Creation failures clear child bindings.
 
-Bot settings are served by the DSH Web server under `/api/im-bot/*`; no extra
-management ports exist.
+If the native services or a completed turn are unavailable, the copy
+fails, or the session is ineligible for reuse, B starts fresh. This
+also lets the first turn move to the background.
 
-Each conversation stores its schedules in `scheduled.json`. The workspace
-CLI reads the UTF-8 body from stdin with `add --command -` before locking
-the schedule file. The Host scans for due tasks once a minute and starts a
-headless DSH process in the conversation workspace for each run.
+A read-only headless session classifies successful branches at 10
+completions and each subsequent multiple of 50. It receives the previous
+conclusion, new samples and their pre-trigger chat context. Each workspace
+report uses up to 50 completed branches ordered by start time. Durations
+include time spent in the foreground.
 
-Scheduled runs and branch duration classification pass the task body over
-stdin with `-- -`. The system prompt still loads via `--patch`, and the
-worker acknowledges startup on file descriptor 3. Lark sends text with
-`--text=-` and interactive card JSON with `--content=-`.
+## Scheduled work
 
-## Native or CLI branch fork
+Each workspace has a `scheduled.json` file and a `.im_schedule_cli.js`
+helper. The helper reads UTF-8 instructions from stdin with `add --command -`.
+The CLI and scheduler use a shared lock for file updates. `hit_count`
+counts down to the next run. Repeating tasks use a single `interval` in
+minutes.
 
-At startup the orchestrator checks which services the profile provides.
+The scheduler scans once a minute by default and queues up to four
+concurrent headless runs. A queued or running job cannot be queued again
+in that workspace. Each run executes in the conversation workspace.
+The task instruction can identify an optional `tool` script, which the
+DSH Agent can invoke when useful.
 
-- Profiles with `agents.createFromData` and `sessionQuery.observeSession` support native branching.
-- For CLI branching, the orchestrator checks `fork.profile` for `dsh-cmd-starter >= 0.4.0` and the
-  `--fork` flag. Both profiles must share `DSH_HOME`.
-- Missing branch support prevents startup when `fork.required` is true. With
-  `required: false`, handoff remains available and concurrent work can start
-  with a fresh session. Explicit `strategy: off` disables handoff.
-
-A native fork reads only the observation's stored event range and copies its
-last completed turn prefix through `data.fork`. Live events appended after the
-observation and cold-read recovery closers are excluded. The child retains the
-source identity and preset, binds the requested workspace, and mounts its IM
-prompt and tools through Agent setup. DSH `0.3.0-rc.5` and `0.4.0-alpha.1` share this
-path. Both receive `mode: 'create'` because DSH 0.3 requires it.
-
-The adapter releases the observation in all outcomes. After `createFromData`
-accepts child data, the Agent registry owns its writer and failure cleanup.
-Failed creation removes child identity/template bindings without retrying
-another API or CLI. Already stored history may remain.
-
-Handoff atomically persists the background job and its pending ID, then
-releases the conversation lane. A successful unclaimed job restores its final
-session and advances the idle clock to completion. A new message claims the ID
-before awaiting a copy. Only then does a running job need a child, and its late
-completion can no longer replace that child. Failed, interrupted and canceled
-jobs cannot restore the session. Up to five active branches are allowed
-per conversation. A read-only headless session classifies successful branch
-jobs at 10 completions and each subsequent multiple of 50. It receives the
-prior conclusion, newly completed jobs and their pre-trigger chat context.
-Each workspace report uses up to 50 successful jobs ordered by start time.
-
-## Read guard
-
-IM-owned Agents register a `tools/pre-execute` guard. It resolves the Agent's
-session cwd, checks `.im-bot-root`, maps the session to its conversation, and
-allows the owner through. Other/group Agents may only access their own
-conversation directory; sibling conversations, DSH state/profiles, lark-cli
-homes, and bot settings are denied. The guard covers filesystem tools, shell
-commands, and chat-id selection in lark-cli. It fails open on internal errors
-and never loads for Web Agents without an IM marker.
+Scheduled runs and duration classification send their task body over
+stdin with `-- -`. The system prompt loads via `--patch`. Per-chat startup
+coordination protects `prompt.md` and `worker.patch.yml` until the worker
+acknowledges startup on file descriptor 3 or exits. Lark also accepts
+long text via `--text=-` and card or rich-text JSON via `--content=-`.
 
 ## Final answer handling
 
-The runtime injects the final-answer format only into IM-owned Agents. It parses
-whole JSON, fenced JSON, and embedded JSON. Invalid output triggers a
-same-session correction follow-up (bounded); runtime errors create one fresh
-session retry.
-
-## Branch state machine
-
-```text
-default A
-  ├── result before timeout → send by A
-  ├── branch_fork / 5-minute timeout
-  │     → with history, bind B from A's last completed turn
-  │     → without history, clear the binding so the next message creates B
-  │     → release the foreground queue and send one notice with A's title and job ID
-  │     → A continues and sends its result
-  └── fork unavailable/failed/limit → A stays foreground and sends a delay notice
-```
-
-`branch` is A's task state; B is the next-turn active session. They are
-different DSH sessions and B does not execute A's current task.
-
-## One orchestrator per profile
-
-A profile has one `dsh-task-orchestrator`. It may host multiple
-`dsh-bot-*` channel packages. Use a separate profile/`DSH_HOME` when complete
-state isolation is required. A standalone QQ profile installs the
-orchestrator separately.
+Only IM Agents receive the final-answer format. The parser accepts a JSON
+object, a fenced JSON block or one embedded in surrounding text. Invalid
+output can trigger up to two corrections in the same session by default.
+Eligible first-round runtime failures can retry once in a fresh session.
+Tasks with side effects or active background work have stricter replay
+limits.

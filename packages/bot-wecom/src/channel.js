@@ -63,7 +63,7 @@ export class WecomChannel extends EventEmitter {
     this.agentId = String(agentId)
     this.token = String(token)
     this.encodingAESKey = String(encodingAESKey)
-    this.owners = new Set(owners)
+    this.owners = new Set(Array.isArray(owners) ? owners : [])
     this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.host = host
     this.port = Number(port)
@@ -80,7 +80,7 @@ export class WecomChannel extends EventEmitter {
     this.agentId = String(agentId)
     this.token = String(token)
     this.encodingAESKey = String(encodingAESKey)
-    this.owners = new Set(owners)
+    this.owners = new Set(Array.isArray(owners) ? owners : [])
     this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.host = host
     this.port = Number(port)
@@ -226,11 +226,9 @@ export class WecomChannel extends EventEmitter {
       channelId: this.id,
       conversationId,
       messageId: messageId || `${conversationId}:${Date.now()}`,
-      senderId,
       kind: chatId ? 'group' : 'private',
       text,
       principal: { id: senderId, isOwner: !chatId && this.owners.has(senderId) },
-      metadata: { agentId: this.agentId, chatId },
     })
   }
 

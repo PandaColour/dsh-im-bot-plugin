@@ -1,8 +1,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-function readJson(file, fallback) {
-  try { return { ...fallback, ...JSON.parse(fs.readFileSync(file, 'utf8')) } } catch { return fallback }
+export function loadSettings(file, defaults) {
+  let saved
+  try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return { ...defaults } }
+  const settings = { ...defaults }
+  for (const key of Object.keys(defaults)) {
+    if (!saved || !Object.hasOwn(saved, key)) continue
+    if (Array.isArray(defaults[key]) && !Array.isArray(saved[key])) continue
+    settings[key] = saved[key]
+  }
+  return settings
 }
 
 function nameList(value) {
@@ -22,26 +30,21 @@ export function writeJson(file, value) {
   fs.renameSync(tmp, file)
 }
 
-export function loadSettings(file, defaults) {
-  return readJson(file, defaults)
-}
-
 export class AdminServer {
-  constructor({ file, defaults, fields = [], onSave, resolveOwner = null, basePath = '/api', lifecycle = null }) {
+  constructor({ file, defaults, fields = [], onSave, resolveOwner = null, basePath, lifecycle = null }) {
     this.file = file
-    this.defaults = defaults
     this.fields = fields
     this.onSave = onSave
     this.resolveOwner = resolveOwner
     this.lifecycle = lifecycle
-    this.basePath = String(basePath || '/api').replace(/\/$/, '')
-    this.settings = readJson(file, defaults)
+    this.basePath = basePath
+    this.settings = loadSettings(file, defaults)
   }
 
   get config() {
-    const config = { ...this.settings }
-    for (const field of this.fields) {
-      if (field.type === 'password' || field.secret) delete config[field.key]
+    const config = {}
+    for (const { key, type, secret } of this.fields) {
+      if (type !== 'password' && !secret) config[key] = this.settings[key]
     }
     return config
   }
@@ -50,7 +53,7 @@ export class AdminServer {
   get state() {
     let running = false
     try { running = Boolean(this.lifecycle?.status?.()?.running) } catch { running = false }
-    return { enabled: this.settings.enabled !== false, running }
+    return { enabled: this.settings.enabled === true, running }
   }
 
   // Every outcome becomes one JSON body: a thrown handler used to leave the
@@ -70,23 +73,7 @@ export class AdminServer {
 
   async _dispatch(req, res) {
     res.setHeader('cache-control', 'no-store')
-    res.setHeader('access-control-allow-headers', 'content-type')
-    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS')
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204)
-      res.end()
-      return
-    }
-    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
-    if (url.pathname === `${this.basePath}/resolve-owner` && req.method === 'GET') {
-      if (!this.resolveOwner) throw new Error('owner resolution is unavailable')
-      const name = String(url.searchParams.get('name') || '').trim()
-      if (!name) throw new Error('name is required')
-      const result = await this.resolveOwner(name, this.settings)
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, ...result }))
-      return
-    }
+    const url = new URL(req.url, 'http://localhost')
     if (url.pathname === `${this.basePath}/state` && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, ...this.state }))
@@ -112,25 +99,16 @@ export class AdminServer {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
       const incoming = JSON.parse(Buffer.concat(chunks.map(chunk => Buffer.from(chunk))).toString('utf8') || '{}')
-      const secretKeys = new Set(this.fields.filter(field => field.secret).map(field => field.key))
-      // The switch is owned by the start/stop routes; a config save must not flip it.
-      const { enabled: _enabled, ...rest } = incoming
-      if (this.fields.length) {
-        const allowed = new Set(this.fields.map(field => field.key))
-        for (const key of Object.keys(rest)) if (!allowed.has(key)) delete rest[key]
+      const next = { ...this.settings }
+      for (const { key, type } of this.fields) {
+        if (key === 'enabled' || !Object.hasOwn(incoming, key)) continue
+        if (type === 'password' && !incoming[key]) continue
+        next[key] = ['owners', 'ownerNames', 'privateGroups'].includes(key) ? nameList(incoming[key]) : incoming[key]
       }
-      for (const field of this.fields) {
-        if (field.type === 'password' && !rest[field.key]) delete rest[field.key]
-        if (['owners', 'ownerNames', 'privateGroups'].includes(field.key) && field.key in rest) {
-          rest[field.key] = nameList(rest[field.key])
-        }
-      }
-      const next = { ...this.settings, ...rest }
-      const currentNames = nameList(this.settings.ownerNames)
-      const nextNames = nameList(next.ownerNames)
-      if (this.resolveOwner && nextNames.length > 0 && !sameList(nextNames, currentNames)) {
+      // Resolve only edits. Saving unrelated settings must work offline.
+      if (this.resolveOwner && !sameList(next.ownerNames, this.settings.ownerNames)) {
         const resolved = []
-        for (const name of nextNames) {
+        for (const name of next.ownerNames) {
           try {
             resolved.push((await this.resolveOwner(name, next)).openId)
           } catch (error) {
@@ -138,32 +116,24 @@ export class AdminServer {
           }
         }
         next.owners = resolved
-      } else if (this.resolveOwner) {
-        // Unchanged names keep their stored ids: saving must not depend on a
-        // live platform lookup, which can be unavailable for hours.
-        next.owners = nextNames.length === 0 ? [] : this.settings.owners
       }
       const persisted = { ...next }
-      for (const key of secretKeys) delete persisted[key]
+      for (const { key, secret } of this.fields) if (secret) delete persisted[key]
       if (this.onSave) await this.onSave(next)
       writeJson(this.file, persisted)
       this.settings = persisted
-      const safe = this.config
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, config: safe, restartRequired: true }))
+      res.end(JSON.stringify({ ok: true, config: this.config }))
       return
     }
     res.writeHead(404, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ ok: false, error: 'not found' }))
   }
-
-
 }
 
 export function registerAdminRoutes(webServer, admin) {
-  if (!webServer?.register) return () => {}
   const disposers = []
-  for (const suffix of ['/config', '/resolve-owner', '/state', '/stop', '/start']) {
+  for (const suffix of ['/config', '/state', '/stop', '/start']) {
     disposers.push(webServer.register({
       kind: 'exact', auth: 'required',
       path: `${admin.basePath}${suffix}`,

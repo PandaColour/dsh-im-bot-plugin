@@ -2,72 +2,14 @@
 
 English | [中文](README.zh.md)
 
-DeepSeek Harness IM bot plugins for Lark/Feishu, WeCom, QQ, and DingTalk.
-
-## First design principle
-
-> **Identity determines permissions and directories; capabilities are mounted per conversation.**
-
-- Identity: owner, other, group, and native DSH Web are distinct.
-- Permissions and directories follow that identity.
-- Prompt sections, the read guard, branch/schedule tools, and workspace policy
-  are mounted on a specific Agent or conversation.
-- IM-only behavior does not leak into native DSH Web Agents.
-
-## Web integration
-
-One `dsh-im` package adds **IM机器人** to the Web sidebar. It includes all four
-channels and one task orchestrator. Each channel can follow the IM default
-or override its model and reasoning effort. By default, IM follows Web.
-Use Web settings for credentials and provider configuration.
-
-## Current capabilities
-
-Channels:
-
-- Lark/Feishu event consumer and sender, including recall/update/group events and
-  workspace cleanup when a group is disbanded or the bot is removed (plus startup
-  reconciliation against the bot's chat list);
-- WeCom callback server with signature and AES verification, text/file/image send;
-- QQ official WebSocket gateway with access-token refresh and passive replies;
-- DingTalk Stream bot with AppKey/AppSecret authentication, private/group @ messages, and sessionWebhook replies.
-
-Orchestrator:
-
-- per-conversation workspace and session binding;
-- owner / other / group identity handling;
-- read guard for other/group Agents;
-- final_answer parsing, same-session correction, and fresh-session retry;
-- background handoff on request or after five minutes in a round. A concurrent message gets a fork. Otherwise a successful job restores its original session.
-- native Host fork or CLI `dsh-cmd-starter >= 0.4.0` fork;
-- up to five active branches per conversation;
-- branch status/cancel tools and 30-minute progress;
-- per-workspace `scheduled.json`, one-minute scan, and one-off headless DSH execution;
-- Node `.lark_schedule_cli.js` schedule tool;
-- branch-only duration statistics and LLM classification at 10/50 branch milestones.
-
-Settings are served by the DSH Web server at `/api/im-bot/lark`,
-`/api/im-bot/wecom`, `/api/im-bot/qq`, and `/api/im-bot/dingtalk`. There is no separate management
-port. Each settings section starts with a live status row and a **Stop / Start** button; stopping
-disconnects only that transport and persists `enabled: false`, so the next DSH start leaves it off
-until you start it again.
-
-Every bot's settings section has a **Group reply mode** setting: `mention` (the default,
-reply only when the bot is @ mentioned) or `all` (reply to every group message). A group listed
-in `privateGroups` is always treated as private-style and needs no mention. Platform limits still
-apply: QQ must be allowed to receive `GROUP_MESSAGE_CREATE`, DingTalk must be allowed to receive
-all group messages, and the WeCom self-built app callback only pushes @-mentioned group messages.
-
-QQ and DingTalk currently send text; rich-media upload is not implemented.
+`dsh-im` connects Lark/Feishu, WeCom, QQ and DingTalk to DeepSeek Harness
+0.4. One package adds **IM机器人** to the Web sidebar and includes all four
+channels, a shared task orchestrator and the Owner configuration Skill.
 
 ## Quick start
 
-Native branching works with DSH `0.3.0-rc.5` and `0.4.0-alpha.1`. The new
-Agent inherits stored history through the last completed turn, keeps the
-conversation's identity, workspace and preset, and uses the channel's current
-model selection. See [branch behavior](docs/architecture.md#native-or-cli-branch-fork)
-for the CLI requirements. Keep separate data directories when testing different
-DSH versions because older hosts may be unable to read upgraded data.
+Use Node.js 24.9 or later with npm, the `dsh` CLI and a working DSH Web
+profile. From this checkout, run
 
 ```bash
 npm ci
@@ -75,6 +17,69 @@ npm test
 node bin/dsh-im.js install
 ```
 
-By default, `dsh-im` and `dsh-im install` install into the web profile without starting a server. Restart DSH Web. To run a separate Web-based profile instead, use
-`node bin/dsh-im.js start --profile im` (port 3090). See [installation](docs/install.md)
-and [architecture](docs/architecture.md).
+Restart DSH Web and open **IM机器人 → 管理** for the desired platform.
+Save its credentials, Owner identity and response root, then start the
+channel. All channels are initially off.
+
+The default `web` profile serves chat and administration together, normally
+on port 3080. Installation alone leaves the service stopped or running as it
+was. To run a separate Web profile on port 3090, use
+`node bin/dsh-im.js start --profile im`. See
+[installation](docs/install.md) and [local packaging](docs/release.md).
+
+## Identity and access
+
+**Identity determines permissions and directories. Each conversation gets
+its own capabilities.**
+
+- An explicitly configured Owner can manage the bot from a private chat.
+  The `dsh-im-config` Skill loads a fresh, redacted settings summary on demand.
+- Other private chats have separate workspaces and sessions. Each group
+  shares one workspace and session, including when an Owner speaks there.
+- IM prompts, tools, workspace rules and access checks apply to the
+  corresponding IM Agents. Native Web chats keep their own behavior.
+
+## Web administration
+
+Each channel has a start/stop control. Stopping it persists `enabled: false`
+without deleting tasks, files or session bindings. The settings API uses
+the same Web server under `/api/im-bot/`. Authenticated administrators can
+view chat history, manage experts and grants, and change model settings.
+
+IM follows the current Web model and reasoning effort by default. Overrides
+can apply to all IM chats, one channel, or one chat type on that channel.
+Provider credentials stay in DSH. For delegated work, the main Agent can use
+a matching authorized expert or an on-demand general subagent.
+
+## Channels
+
+| Channel | Transport and replies |
+| --- | --- |
+| Lark / Feishu | `lark-cli` event stream, message replies, cards, images, files and group lifecycle events |
+| WeCom | Signed and encrypted application callback, text, files and images |
+| QQ | Official WebSocket gateway, token refresh and replies tied to the incoming message |
+| DingTalk | Stream connection with AppKey and AppSecret, session webhook and API replies |
+
+Group replies default to `mention`. The `all` option handles all group
+messages delivered by the platform. Lark, QQ and DingTalk can also exempt
+specific groups from the mention requirement. QQ requires
+`GROUP_MESSAGE_CREATE` access and DingTalk requires permission to receive
+all group messages. WeCom application callbacks deliver group mentions.
+QQ and DingTalk support text and Markdown replies without media uploads.
+
+## Tasks and sessions
+
+- A task can release the foreground queue on request or after five minutes
+  in one round. The original session continues in the background. A new
+  message can use a [native fork](docs/architecture.md#native-branch-handoff)
+  or a fresh session.
+- Up to five branches run per conversation. The bot reports progress every
+  30 minutes by default. Use `/status` and `/stop <job-id>` in that chat.
+- Successful branches contribute to a rolling 50-job duration report.
+  Classification first runs at 10 completions, then at 50, 100, 150 and so on.
+- Each workspace has a `.im_schedule_cli.js` helper and a `scheduled.json`
+  task list. The scheduler checks every minute and starts an independent
+  headless DSH session for each due job.
+
+See the [architecture](docs/architecture.md) and
+[Web and Owner guide in Chinese](docs/im-web.md).

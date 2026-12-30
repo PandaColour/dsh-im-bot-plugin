@@ -4,11 +4,6 @@ const DEFAULT_API = 'https://api.sgroup.qq.com'
 const DEFAULT_TOKEN = 'https://bots.qq.com/app/getAppAccessToken'
 const GROUP_C2C_INTENT = 1 << 25
 
-function list(value) {
-  if (Array.isArray(value)) return value.map(String).map(x => x.trim()).filter(Boolean)
-  return String(value || '').split(',').map(x => x.trim()).filter(Boolean)
-}
-
 export class QQChannel extends EventEmitter {
   constructor({
     id = 'qq',
@@ -26,11 +21,11 @@ export class QQChannel extends EventEmitter {
     this.id = id
     this.appId = String(appId)
     this.clientSecret = String(clientSecret)
-    this.owners = new Set(list(owners))
+    this.owners = new Set(Array.isArray(owners) ? owners : [])
     this.apiBase = String(apiBase).replace(/\/$/, '')
     this.tokenUrl = String(tokenUrl)
     this.intents = Number(intents) || GROUP_C2C_INTENT
-    this.privateGroups = new Set(list(privateGroups))
+    this.privateGroups = new Set(Array.isArray(privateGroups) ? privateGroups : [])
     this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.accessToken = ''
     this.tokenExpiresAt = 0
@@ -46,9 +41,9 @@ export class QQChannel extends EventEmitter {
   applySettings({ appId = this.appId, clientSecret = this.clientSecret, owners = [], intents = this.intents, privateGroups = [], replyOn = this.replyOn, apiBase = this.apiBase, tokenUrl = this.tokenUrl } = {}) {
     this.appId = String(appId)
     this.clientSecret = String(clientSecret)
-    this.owners = new Set(list(owners))
+    this.owners = new Set(Array.isArray(owners) ? owners : [])
     this.intents = Number(intents) || GROUP_C2C_INTENT
-    this.privateGroups = new Set(list(privateGroups))
+    this.privateGroups = new Set(Array.isArray(privateGroups) ? privateGroups : [])
     this.replyOn = replyOn === 'all' ? 'all' : 'mention'
     this.accessToken = ''
     this.apiBase = String(apiBase).replace(/\/$/, '')
@@ -235,11 +230,10 @@ export class QQChannel extends EventEmitter {
         channelId: this.id,
         conversationId: userId,
         messageId,
-        senderId: userId,
         kind: 'private',
         text: String(data.content || ''),
         principal: { id: userId, isOwner: this.owners.has(userId) },
-        metadata: { qqScene: 'c2c', replyTo: messageId, eventId: String(payload.id || ''), timestamp: data.timestamp || '' },
+        metadata: { replyTo: messageId, eventId: String(payload.id || ''), timestamp: data.timestamp || '' },
       })
       return
     }
@@ -254,12 +248,11 @@ export class QQChannel extends EventEmitter {
         channelId: this.id,
         conversationId: groupId,
         messageId,
-        senderId,
         kind: 'group',
         text: String(data.content || ''),
         principal: { id: senderId, isOwner: false },
         metadata: {
-          qqScene: 'group', replyTo: messageId, groupOpenid: groupId,
+          replyTo: messageId,
           eventId: String(payload.id || ''), timestamp: data.timestamp || '',
         },
       })
@@ -267,18 +260,17 @@ export class QQChannel extends EventEmitter {
   }
 
   async send(conversation, payload = {}) {
-    const scene = conversation.metadata?.qqScene || (conversation.kind === 'group' ? 'group' : 'c2c')
     const target = String(conversation.conversationId || '')
     if (!target) throw new Error('QQ conversation id is missing')
     const text = String(payload.text || '')
     if (text.trim()) {
       const msgId = String(conversation.metadata?.replyTo || '')
-      const key = msgId || `${scene}:${target}`
+      const key = msgId || `${conversation.kind}:${target}`
       const seq = (this.msgSeq.get(key) || 0) + 1
       this.msgSeq.set(key, seq)
       const ref = { msg_seq: seq }
       if (msgId) ref.msg_id = msgId
-      const path = scene === 'group'
+      const path = conversation.kind === 'group'
         ? `/v2/groups/${encodeURIComponent(target)}/messages`
         : `/v2/users/${encodeURIComponent(target)}/messages`
       const send = message => this._api(path, { method: 'POST', body: { ...ref, ...message } })
@@ -300,5 +292,3 @@ export class QQChannel extends EventEmitter {
     if (payload.card) this.emit('log', 'QQ card delivery is not supported; use text')
   }
 }
-
-export default QQChannel

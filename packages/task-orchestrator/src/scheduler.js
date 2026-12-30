@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
-import { load, save, withLock } from '../bin/schedule_cli.js'
+import { addTask, load, save, withLock } from '../bin/schedule_cli.js'
 import { isOwnerChat, preparePrompt } from './prompt.js'
 import { buildScheduledPrompt, scheduledSystemPrompt } from './scheduled.js'
 import { runScheduledDsh } from './dsh-runner.js'
@@ -16,14 +15,6 @@ function update(workspace, mutate) {
     if (result !== undefined) save(workspace, data)
     return result
   })
-}
-
-function nextInterval(task) {
-  const intervals = Array.isArray(task.intervals) ? task.intervals.filter(n => Number(n) > 0) : []
-  if (!intervals.length) return Math.max(1, Number(task.interval) || 1)
-  const index = Number(task.interval_index || 0) % intervals.length
-  task.interval_index = index + 1
-  return Number(intervals[index])
 }
 
 export class ScheduleManager {
@@ -54,24 +45,14 @@ export class ScheduleManager {
 
   add({ conversation, title = '', text = '', timing = {}, tool = '' } = {}) {
     if (!conversation?.workspace) throw new Error('schedule requires a conversation workspace')
-    const type = timing.kind === 'once' || timing.kind === 'after' ? 'once' : 'cycle'
-    const seconds = Number(timing.after_seconds || timing.every_seconds || 0)
+    if (timing.kind !== undefined && !['once','every'].includes(timing.kind)) throw new Error('无效的定时任务类型')
+    const type = timing.kind === 'once' ? 'once' : 'cycle'
+    const seconds = Number(type === 'once' ? timing.after_seconds : timing.every_seconds)
     const count = Math.max(1, Math.round((seconds || 60) / 60))
     const command = String(text || '').trim()
     tool = String(tool || '').trim()
     if (!command) throw new Error('定时任务内容不能为空')
-    return update(conversation.workspace, tasks => {
-      const existing = tasks.find(task => task.type === type && String(task.command || '').trim() === command && (task.tool || '') === tool)
-      if (existing) return { ...existing, duplicate: true }
-      const task = {
-        id: 'st_' + randomUUID(), type, hit_count: count, interval: count,
-        intervals: [], interval_index: 0, command, tool,
-        enabled: true, created_at: new Date().toISOString(),
-        last_fired_at: '', fire_count: 0, title: String(title || ''),
-      }
-      tasks.push(task)
-      return task
-    })
+    return addTask(conversation.workspace, {type, count, command, tool, title})
   }
 
   list(conversation) {
@@ -107,7 +88,7 @@ export class ScheduleManager {
             if (this.pending.has(key)) {
               // Zero marks a queued job. Active cycles keep their original cadence.
               if (task.type === 'cycle' && task.hit_count > 0) {
-                task.hit_count = task.hit_count > 1 ? task.hit_count - 1 : nextInterval(task)
+                task.hit_count = task.hit_count > 1 ? task.hit_count - 1 : task.interval
                 changed = true
               }
               continue
@@ -153,7 +134,7 @@ export class ScheduleManager {
     const task = update(workspace, tasks => {
       const current = tasks.find(item => item.id === id)
       if (!current || current.enabled === false || current.hit_count > 0) return
-      current.hit_count = current.type === 'once' ? 1 : nextInterval(current)
+      current.hit_count = current.type === 'once' ? 1 : current.interval
       current.last_fired_at = new Date().toISOString()
       current.fire_count = Number(current.fire_count || 0) + 1
       return current

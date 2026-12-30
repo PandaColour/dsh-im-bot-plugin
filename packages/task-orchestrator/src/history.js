@@ -118,16 +118,16 @@ export class ChatHistory {
   }
 
   beforeTask(channel, { conversation, historySeq, messageId }) {
-    if (!conversation || conversation.channelId !== channel.id || (!historySeq && !messageId)) return []
+    if (conversation?.channelId !== channel.id || !Number.isSafeInteger(historySeq)) return []
     if (!fs.existsSync(this.file)) return []
     const bot = botKey(channel)
     const { thread } = threadIdentity(bot, conversation)
     // A durable sequence anchors the trigger even when messages arrive in one
-    // millisecond or wait in the foreground queue. Older jobs have only an ID.
+    // millisecond or wait in the foreground queue.
     const anchor = this.db.prepare(`SELECT seq FROM messages
       WHERE bot=? AND thread=? AND role='user' AND state<>'recalled'
-        AND messageId=? AND (? IS NULL OR seq=?) ORDER BY seq DESC LIMIT 1`)
-      .get(bot, thread, String(messageId || ''), historySeq ?? null, historySeq ?? null)
+        AND messageId=? AND seq=?`)
+      .get(bot, thread, String(messageId || ''), historySeq)
     if (!anchor) return []
     return this.db.prepare(`SELECT role, substr(text,1,120) AS text FROM messages
       WHERE bot=? AND thread=? AND seq<? AND state<>'recalled'
