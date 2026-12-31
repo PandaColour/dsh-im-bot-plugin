@@ -68,9 +68,24 @@ test('ordinary group small talk ends immediately', async t => {
   assert.match(turns[0].text, /快速回复/)
 })
 
+test('a first-round promise to verify advances only an ordinary group and only once', async t => {
+  for (const promise of ['收到，我马上核实', '我这边立即帮你核实', '这就去核实']) {
+    const { bot, turns, sent } = setup(t, [answer(promise, false), answer(promise), answer('多余')])
+    const task = await bot.handleIncoming(group)
+    assert.equal(task.status, 'done')
+    assert.equal(turns.length, 2, promise)
+    assert.deepEqual(sent.map(p => p.text), [promise, promise])
+  }
+  for (const text of ['我无法马上核实', '请你马上核实', '收到，我已经核实']) {
+    const { bot, turns } = setup(t, [answer(text), answer('多余')])
+    await bot.handleIncoming(group)
+    assert.equal(turns.length, 1, text)
+  }
+})
+
 for (const style of ['private', 'privateGroup']) {
   test(style + ' skips automatic promise and first-round hint, supports explicit silent continuation', async t => {
-    const { bot, turns, channel, sent } = setup(t, [answer('正在处理'), answer('', true), answer('完成')])
+    const { bot, turns, channel, sent } = setup(t, [answer('收到，我马上核实'), answer('', true), answer('完成')])
     const incoming = { ...group, kind: style === 'private' ? 'private' : 'group' }
     if (style === 'privateGroup') channel.privateGroups.add('g')
     await bot.handleIncoming(incoming)
@@ -78,7 +93,7 @@ for (const style of ['private', 'privateGroup']) {
     assert.equal(turns[0].text, incoming.text)
     await bot.handleIncoming({ ...incoming, messageId: 'two' })
     assert.equal(turns.length, 3)
-    assert.deepEqual(sent.map(s => s.text), ['正在处理', '完成'])
+    assert.deepEqual(sent.map(s => s.text), ['收到，我马上核实', '完成'])
     assert.deepEqual(sent.map(s => s.replyTo), ['one', 'two'])
   })
 }
@@ -87,12 +102,24 @@ test('corrections stay separate from the business round cap and intermediate rep
   const { bot, turns, sent } = setup(t, [
     'bad', { ...answer('处理中', true), files: ['a'] }, 'bad', answer('结果', true), answer('多余'),
   ], { maxContinueRounds: 2, formatCorrectionAttempts: 1 })
-  await bot.handleIncoming(group)
+  const task = await bot.handleIncoming(group)
   assert.equal(turns.length, 4)
   assert.match(turns[1].text, /格式纠正/)
   assert.match(turns[3].text, /格式纠正/)
-  assert.deepEqual(sent.map(p => p.text), ['处理中', '结果'])
+  assert.equal(task.status, 'failed')
+  assert.equal(sent.length, 3)
+  assert.deepEqual(sent.slice(0, 2).map(p => p.text), ['处理中', '结果'])
+  assert.match(sent[2].text, /续轮上限.*2 轮/)
   assert.deepEqual(sent[0].files, ['a'])
+})
+
+test('a silent foreground continuation at the cap reports failure instead of succeeding', async t => {
+  const { bot, turns, sent } = setup(t, [answer('', true)], { maxContinueRounds: 1 })
+  const task = await bot.handleIncoming({ ...group, kind: 'private' })
+  assert.equal(turns.length, 1)
+  assert.equal(task.status, 'failed')
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].text, /任务未完成.*续轮上限.*1 轮/)
 })
 
 test('defaults to five business rounds and never retries the original task after partial delivery', async t => {

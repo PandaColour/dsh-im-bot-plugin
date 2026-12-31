@@ -1,6 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+// A configured account can be managed even when the bot is stopped.
+export function boundRegistry(hub, id) {
+  const item = hub?.channels.get(id)
+  const c = item?.channel
+  if (!c || c.id !== id) return
+  const key = { lark:c.profile, qq:c.appId, wecom:c.corpId && c.agentId, dingtalk:c.clientId }[id]
+  if (key) return item.registry
+}
+
 export function loadSettings(file, defaults) {
   let saved
   try { saved = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return { ...defaults } }

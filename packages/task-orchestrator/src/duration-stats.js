@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { runHeadless } from './dsh-runner.js'
+import { redactTaskText } from './redact-task-text.js'
 
 const WINDOW = 50
 const RETRY_MS = 60 * 60 * 1000
@@ -21,7 +22,7 @@ function summary(values) {
 }
 
 function singleLine(value) {
-  return String(value || '').replace(/\s+/g, ' ').trim()
+  return redactTaskText(value).replace(/\s+/g, ' ').trim()
 }
 
 function conversationName(conversation) {
@@ -135,6 +136,7 @@ export class DurationStats {
 
   refresh(task, completed = this._completed(task)) {
     const state = this._readState(task.workspace)
+    if (state.conclusion) state.conclusion = singleLine(state.conclusion)
     try {
       const text = renderDocument(task.conversation, this.samples(task, completed), state.conclusion)
       writeFile(path.join(task.workspace, '任务耗时参考.md'), text)
@@ -165,7 +167,7 @@ export class DurationStats {
       return JSON.stringify({
         job_id: job.id, 耗时: Number.isFinite(seconds) && seconds >= 0 ? duration(seconds) : '未知',
         任务: singleLine(job.command || job.alias).slice(0, 200),
-        触发前对话: this.contextFor(job),
+        触发前对话: this.contextFor(job).map(({ role, text }) => ({ role, text: redactTaskText(text) })),
       })
     })
     return [

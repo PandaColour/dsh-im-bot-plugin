@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { ImModels } from '../src/models.js'
+import { describeModel } from '../src/model-routes.js'
+import { ExpertRegistry } from '../src/experts.js'
 import { DshAgentRuntime } from '../src/dsh-runtime.js'
 import { workerPatch } from '../src/model-patch.js'
 
@@ -78,6 +80,61 @@ test('live and resumed IM agents select the current route at the next message on
   assert.deepEqual(seen,[web,pro,web])
   assert.deepEqual(runtime.backgroundOptions('lark'),{profile:'im',selection:pro})
   await runtime.shutdown()
+})
+
+function targetFixture(t) {
+  const { models, ctx, dir, seen, services } = fixture(t)
+  const runtime = new DshAgentRuntime(ctx, { models })
+  const channels = new Map()
+  for (const config of [
+    { id:'lark', profile:'cli_app' }, { id:'qq', appId:'bot' },
+    { id:'wecom', corpId:'org', agentId:'agent' }, { id:'dingtalk', clientId:'app' },
+  ]) {
+    const channel = { ...config, owners:new Set(['ou_admin']) }
+    channels.set(channel.id, { channel, registry:new ExpertRegistry(dir, channel, models) })
+  }
+  models.main.hub = runtime.hub = { channels }
+  const save = (id, settings) => models.main.save(id, { version:models.main.version(id), ...settings })
+  return { runtime, save, seen, services }
+}
+
+test('a private user selection stays with the task and its continuations until the next message', async t => {
+  const { runtime, save, seen } = targetFixture(t)
+  const conversation = { channelId:'lark', kind:'private', conversationId:'oc_dm', principal:{id:'ou_user'} }
+  await save('lark', { users:{ou_user:describeModel(pro)}, other:describeModel(flash), fallback:[describeModel(web)] })
+  const task = {}
+  const first = await runtime.start({ conversation, sessionId:'resumed', text:'one', task })
+  assert.deepEqual(task._modelPlan.routes, [pro, web])
+  assert.deepEqual(task._modelPlan.choice.selection, pro)
+  const finish = async session => {
+    const ref = { id:session.sessionId }
+    runtime._onSessionEvent(ref, { type:'assistant/message', data:{ message:{ content:[{type:'text',text:'ok'}] } } })
+    runtime._onSessionEvent(ref, { type:'turn/end', data:{} })
+    assert.equal((await session.result).ok, true)
+  }
+  await save('lark', { users:{ou_user:null} })
+  await finish(first)
+  await finish(await first.followup('continue'))
+  await finish(await runtime.start({ conversation, sessionId:first.sessionId, text:'two' }))
+  assert.deepEqual(seen, [pro, pro, flash])
+})
+
+test('workers resolve a private user or group independently for each bot even when the owner speaks', async t => {
+  const { runtime, save, services } = targetFixture(t)
+  for (const channelId of runtime.hub.channels.keys()) {
+    const dm = { channelId, kind:'private', conversationId:'oc_dm', principal:{id:'ou_admin', isOwner:true} }
+    const group = { ...dm, kind:'group', conversationId:'oc_team' }
+    assert.deepEqual(runtime.workerOptions(channelId, dm).selection, web)
+    await save(channelId, {
+      users:{ou_admin:describeModel(pro)}, groups:{oc_team:describeModel(flash)}, fallback:[describeModel(web)],
+    })
+    assert.deepEqual(runtime.workerOptions(channelId, dm).selection, pro)
+    assert.deepEqual(runtime.workerOptions(channelId, group).selection, flash)
+    assert.deepEqual(runtime.workerOptions(channelId, group).backups, [web])
+    assert.deepEqual(runtime.workerOptions(channelId, { ...group, conversationId:'oc_unassigned' }).selection, web)
+    assert.deepEqual(runtime.workerOptions(channelId).selection, web)
+  }
+  assert.deepEqual(services.default, web)
 })
 
 test('headless overlay only includes model rows and replaces the default', t=>{

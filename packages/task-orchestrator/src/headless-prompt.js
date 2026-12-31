@@ -1,4 +1,5 @@
 import { onModelFailure } from './model-routes.js'
+import { nativeDelegation } from './native-delegation.js'
 import fs from 'node:fs'
 
 // Loaded only by the current headless invocation's --patch.
@@ -39,6 +40,8 @@ export function apply(ctx, { file, selection }) {
     if (applied || agent.session.header.origin === 'subagent') return
     applied = true
     root = agent
+    agent.ctx.tools.restrict({ deny: nativeDelegation })
+    agent.ctx.tools.guard(exec => nativeDelegation.includes(exec.name) ? '本轮不允许委派子会话。' : undefined)
     if (selection) agent.model.select(selection)
     agent.ctx.get('systemPrompt').section({
       name: 'im-task-prompt', order: 900, interpolate: false, text,

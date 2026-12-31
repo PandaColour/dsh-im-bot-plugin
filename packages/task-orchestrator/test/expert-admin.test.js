@@ -18,7 +18,7 @@ const model = { provider:'p', model:'m', name:'演示', efforts:[{id:'high',name
 function setup(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'expert-admin-'))
   const models = {
-    main: { fallback: () => [] },
+    main: { fallback: () => [], targets: () => ({}) },
     current() { return {provider:'p', model:'m', reasoningEffort:'high'} },
     async catalog() { return { models:[model, {...model,provider:'p2'}] } },
   }

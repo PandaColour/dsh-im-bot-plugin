@@ -39,7 +39,7 @@ Profile state lives below `$DSH_HOME/im-bot/<profile>/`.
 | Path | Contents |
 | --- | --- |
 | `bot-<channel>.json` | Channel credentials and settings, including the response root |
-| `models.json`, `main-agents.json` | IM and channel selections, chat-type overrides and ordered backup models |
+| `models.json`, `main-agents.json` | IM and channel selections, chat-type defaults, per-account private user and group overrides, and ordered backup models |
 | `session-policy.json` | Idle timeout settings |
 | `orchestrator.json` | Conversation bindings, task records and message deduplication state |
 | `history.sqlite` | Chat history for the Web viewer and Lark quote preferences |
@@ -103,10 +103,21 @@ redacted summary from current settings.
 
 The main Agent uses the first applicable model setting in this order.
 
-1. Owner private, other private or group override on the current channel
-2. Channel override
-3. IM default
-4. Web default of the current profile
+1. Private sender ID or group conversation ID for the current bot account
+2. Owner private, other private or group default on the current channel
+3. Channel override
+4. IM default
+5. Web default of the current profile
+
+Private chats use the authenticated principal ID, including for Owners.
+Groups use the conversation ID regardless of sender or mention policy.
+An individual override requires a model and uses that model's default
+reasoning effort if none is supplied. The authenticated Web editor and
+the Owner's private `main_agent_manage` tool patch individual entries by
+ID. Deleting an entry restores the chat-type selection. The Owner Skill
+summary shows counts and the current Owner chat's primary selection
+without enumerating IDs. Model settings leave identity, grants, workspace
+and the channel's shared backup list unchanged.
 
 Eligible failures reported by DSH's `agent/request-finish` can trigger
 the next configured backup. Retries are limited to avoid replaying work
@@ -119,7 +130,19 @@ model or reasoning effort takes priority. Unconfigured experts and temporary
 `@general` subagents use DSH's native selection settings. The main Agent
 can request a permitted model, otherwise DSH's child default or the parent
 model applies. Experts can inherit the ordered backup list, specify their
-own list or disable backups with an empty list.
+own list or disable backups with an empty list. General children can
+read specific ordinary files via `read` and `read_image` only. Their
+backups must belong to the shared list and pass the live DSH grant check.
+
+The IM profile claims each delegated job in `expert-claims.sqlite` using
+the bot account, conversation and triggering message plus the expert ID
+or normalized general task. The store keeps bounded redacted receipts.
+An unconfirmed claim blocks replay after restart. After DSH's own retries
+finish, a model failure can wake the same child at idle. The child keeps
+its tool receipts and suppresses repeated file mutations. Uncertain
+external effects stop recovery. Route changes are sent to the originating
+chat. Owner configuration summaries show observed model changes for the
+latest delegated job in that Owner DM. Format correction cannot run tools.
 
 ## Native branch handoff
 

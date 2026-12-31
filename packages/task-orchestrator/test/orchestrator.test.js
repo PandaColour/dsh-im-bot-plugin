@@ -83,6 +83,52 @@ test('default fast task sends result and marks done', async () => {
   assert.deepEqual(channel.sent.at(-1).payload, { text: 'answer', files: [], images: [], card: null })
 })
 
+test('only the model, expert routing and user history receive the original command', async t => {
+  const { orchestrator, calls, store, channel } = makeOrchestrator({ branch: {} })
+  t.after(() => orchestrator.shutdown())
+  const history = []
+  orchestrator.history = { record: (_, __, role, payload) => history.push({ role, text: payload.text }) }
+  orchestrator.registry = { list: () => [{ id: 'audit', keywords: ['hiddenKeyword'] }], isOwner: () => false }
+  orchestrator.config.sessionRetries = 0
+  for (const [i, prefix] of ['', '/expert audit '].entries()) {
+    const command = '核对 token=hiddenKeyword。只读，口令：hiddenPass\n' +
+      'API_KEY="hidden key"；Bearer hidden+/=.x, access_token=hiddenToken 密钥=hiddenKey'
+    const text = prefix + command
+    const running = orchestrator.handleIncoming(message(text, 'secret' + i))
+    await waitFor(() => calls.length === i + 1)
+    const { input, resolve } = calls[i]
+    assert.equal(input.text, text)
+    assert.equal(input.task._requests[0].task, command)
+    assert.equal(input.task._readOnly, true)
+    assert.equal(history.at(-1).text, text)
+    assert.doesNotMatch(JSON.stringify(store.data), /hidden/)
+    assert.match(input.task.command, /核对 token[=:]\*{3}/)
+    await orchestrator.forkForSession(input.task.sessionId, { alias: i ? '检查 password=hiddenAlias' : '' })
+    const task = await running
+    assert.equal(task.status, 'background')
+    assert.match(channel.sent.at(-1).payload.text, i ? /检查 password/ : /核对 token/)
+    assert.doesNotMatch(JSON.stringify(store.getTask(task.id)), /hidden/)
+    resolve({ ok: false, error: '失败：凭证=hiddenFailure' })
+    await waitFor(() => task.status === 'failed')
+    assert.doesNotMatch(JSON.stringify(store.data), /hidden/)
+    assert.doesNotMatch(JSON.stringify(channel.sent), /hidden/)
+  }
+})
+
+test('command masking precedes truncation and keeps ordinary text intact', () => {
+  const { orchestrator } = makeOrchestrator()
+  const command = '检查 token 限额、密码策略以及 API key 的权限。\n' +
+    'passwd: hidden,SECRET=hidden;api-key：hidden，apiKey=hidden；密码=hidden，' +
+    '{"password":"hidden words","token":"hidden"}\nAuthorization: bEaReR hidden/b+=.c\n' +
+    '口令：“hidden words”，Bearer "hidden"，Bearer foo%hidden；--api-key hidden\n' +
+    'sk-hidden0123456789\n' +
+    'app_secret=' + 'x'.repeat(510) + ' 结束'
+  const task = orchestrator._createTask({ command })
+  assert.match(task.command, /^检查 token 限额、密码策略以及 API key 的权限。/)
+  assert.doesNotMatch(task.command, /hidden|words|xx/)
+  assert.match(task.command, /结束$/)
+})
+
 test('default timeout without branch waits in foreground and delivers later', async () => {
   const { orchestrator, channel, calls } = makeOrchestrator({ foregroundSeconds: 0.01 })
   const pending = orchestrator.handleIncoming(message('slow', 'm2'))

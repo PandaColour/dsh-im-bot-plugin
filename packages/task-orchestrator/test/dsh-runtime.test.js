@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DshAgentRuntime } from '../src/dsh-runtime.js'
+import { FINAL_ANSWER_CORRECTION } from '../src/final-answer.js'
+import { ModelRoutes } from '../src/model-routes.js'
 
 function fakeCtx() {
   const listeners = []
@@ -63,6 +65,84 @@ test('required expert receipts replace a premature answer in the same DSH turn',
   assert.deepEqual(await started.result, {ok:true,text:'核实后的答复'})
 })
 
+async function correctionFixture(models) {
+  const ctx = fakeCtx()
+  const agent = ctx.handle.agent
+  const guards = new Set(), restrictions = new Set()
+  agent.ctx = { tools: {
+    guard(fn) { guards.add(fn); return () => guards.delete(fn) },
+    restrict(rule) { restrictions.add(rule); return () => restrictions.delete(rule) },
+  } }
+  agent.model = { select(model) { this.current = model } }
+  const listener = name => ctx.listeners.find(row => row.event === name).fn
+  const emit = (type, data) => listener('session/event')(agent, { type, data })
+  const finish = () => {
+    emit('assistant/message', { message: { content: [{ type: 'text', text: 'answer' }] } })
+    emit('turn/end', {})
+  }
+  const runtime = new DshAgentRuntime(ctx, { models })
+  const first = await runtime.start({ text: FINAL_ANSWER_CORRECTION })
+  agent.id = first.sessionId
+  assert.equal(guards.size + restrictions.size, 0, 'ordinary user text cannot activate correction mode')
+  finish()
+  await first.result
+  return { first, agent, runtime, listener, emit, finish, guards, restrictions }
+}
+
+test('correction denies inherited, local and late tools and skips automatic expert dispatch only on the IM turn', async () => {
+  const { first, agent, runtime, listener, finish, guards, restrictions } = await correctionFixture()
+  let dispatches = 0
+  runtime.experts = { async finishRequests() { dispatches++ } }
+  const correction = await first.followup(FINAL_ANSWER_CORRECTION, { correction: true })
+  assert.deepEqual([...restrictions], [{ allow: [] }])
+  for (const name of ['read', 'bash', 'delegate', 'branch_fork', 'main_agent_manage', 'late_tool']) {
+    assert.ok([...guards].some(guard => guard({ agent, name })), name)
+  }
+  const stop = listener('agent/turn-stopping')
+  const signal = new AbortController().signal
+  await stop({ agent: { id: 'web' }, signal })
+  await stop({ agent, signal })
+  assert.equal(dispatches, 0)
+  finish()
+  await correction.result
+  const next = await correction.followup('continue')
+  assert.equal(guards.size + restrictions.size, 0)
+  await stop({ agent, signal })
+  assert.equal(dispatches, 1)
+  finish()
+  await next.result
+})
+
+test('correction stays tool-free when the model falls back in the same session', async () => {
+  const primary = { provider: 'a', model: 'first' }, fallback = { provider: 'b', model: 'next' }
+  const { first, agent, listener, emit, finish, guards, restrictions } = await correctionFixture({
+    current: () => primary, main: { fallback: () => [fallback] }, routes: new ModelRoutes(),
+  })
+  const correction = await first.followup(FINAL_ANSWER_CORRECTION, { correction: true })
+  const error = { code: 'SERVER' }
+  await listener('agent/request-finish')({ agent, config: primary, step: 1, reason: { kind: 'error', failure: error } }, () => {})
+  emit('turn/end', { reason: { kind: 'error', error } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(agent.model.current, fallback)
+  assert.equal(guards.size, 1)
+  assert.deepEqual([...restrictions], [{ allow: [] }])
+  finish()
+  assert.equal((await correction.result).ok, true)
+  assert.equal(guards.size + restrictions.size, 0)
+})
+
+test('correction removes its tool restrictions on cancellation or synchronous failure', async () => {
+  const { first, agent, guards, restrictions } = await correctionFixture()
+  const correction = await first.followup(FINAL_ANSWER_CORRECTION, { correction: true })
+  assert.equal(guards.size, 1)
+  await correction.cancel()
+  assert.equal((await correction.result).ok, false)
+  assert.equal(guards.size + restrictions.size, 0)
+  agent.followup = () => { throw new Error('driver unavailable') }
+  await assert.rejects(first.followup(FINAL_ANSWER_CORRECTION, { correction: true }), /driver unavailable/)
+  assert.equal(guards.size + restrictions.size, 0)
+})
+
 test('fresh task always creates a new session', async () => {
   const ctx = fakeCtx()
   const runtime = new DshAgentRuntime(ctx)
@@ -82,6 +162,23 @@ test('unconfigured agents leave route choice to DSH without re-reading the profi
   assert.equal(ctx.agents.created.agentOptions, undefined)
   assert.equal(ctx.agents.resumed.agentOptions, undefined)
   assert.ok(!lookups.includes('agentDefaultModel'))
+})
+
+test('a broken chat selection stops the task before dispatch without retry or config details', async () => {
+  const ctx = fakeCtx()
+  const models = {
+    current() { throw new Error('bad model for ou_private') },
+    main: { fallback: () => [{ provider:'second', model:'fallback' }] },
+  }
+  const runtime = new DshAgentRuntime(ctx, { models })
+  const conversation = { channelId:'lark', kind:'private', principal:{id:'ou_private'} }
+  const session = await runtime.start({ conversation, text:'test' })
+  const result = await session.result
+  assert.equal(result.ok, false)
+  assert.equal(result.noReplay, true)
+  assert.match(result.error, /模型/)
+  assert.doesNotMatch(result.error, /ou_private/)
+  assert.equal(ctx.agents.created, undefined)
 })
 
 test('new IM agents mount the profile default preset', async () => {
@@ -222,7 +319,13 @@ for (const identity of ['owner', 'other', 'group']) {
     runtime.bindings.set('source', conversation)
     runtime.templates.set('source', { template: { render: id => `template:${id}` }, text: 'source-template' })
     const selection = { provider: 'test', model: 'test-model' }
-    runtime.models = { current: channel => channel === 'channel' ? selection : undefined }
+    runtime.hub = { channels: new Map([['channel', { channel: { owners: new Set(['sender']) } }]]) }
+    runtime.models = { current(channel, kind, binding) {
+      assert.equal(channel, conversation.channelId)
+      assert.equal(kind, identity)
+      assert.deepEqual(binding, conversation)
+      return selection
+    } }
     const configured = []
     runtime.setupIm = (agentCtx, id) => configured.push({ binding: runtime.bindings.get(id), text: runtime.templates.get(id).text })
     const id = await runtime.forkSession({ sourceSessionId: 'source', workspace: '/child' })

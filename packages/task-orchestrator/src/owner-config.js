@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { parse } from 'yaml'
+import { generalTools } from './expert-guard.js'
 import { roundPolicy } from './continue.js'
 
 const name = 'dsh-im-config'
@@ -37,7 +38,32 @@ function routeInfo(route) {
   return { model: modelName(route), reasoningEffort: !effort ? 'default' : efforts.has(effort) ? effort : 'custom' }
 }
 
-function delegationInfo(ctx) {
+// Only the last delegated job in this exact Owner DM. Skip other accounts,
+// redeliveries and unobserved preflight choices. Never copy a task or a child ID.
+function latestDelegation(store, task) {
+  if (!task.conversationKey || !store) return null
+  const history = store.listTasks({conversationKey:task.conversationKey})
+  const job = history.findLast(entry => entry.account === task._expert.account &&
+    entry.conversationKey === task.conversationKey && entry.conversation?.kind === 'private' &&
+    entry.conversation.channelId === task.conversation.channelId &&
+    entry.conversation.conversationId === task.conversation.conversationId &&
+    entry.conversation.principal?.isOwner === true &&
+    entry.conversation.principal.id === task.conversation.principal.id &&
+    Object.values(entry.experts ?? {}).some(item => !item.cached))
+  if (!job) return null
+  const statuses = ['running','blocked','completed','failed','cancelled','interrupted']
+  const reasons = ['transient','auth','quota','adapter','model','effort']
+  return Object.entries(job.experts).filter(([,item]) => !item.cached).slice(-8).map(([key,item]) => ({
+    kind: key.startsWith('@general#') ? 'general' : 'expert',
+    status: statuses.includes(item.status) ? item.status : 'unknown',
+    routes: (item.routeHistory ?? []).slice(-8).map(row => ({
+      ...routeInfo(row), fallback:row.fallback === true,
+      ...(reasons.includes(row.reason) && {reason:row.reason}),
+    })),
+  }))
+}
+
+function delegationInfo(ctx, store, task) {
   const service = read(() => ctx.get('subagentModelSelection'))
   const choices = read(() => {
     const routes = service.allowedRoutes()
@@ -50,7 +76,8 @@ function delegationInfo(ctx) {
     const route = service.defaultRoute()
     return route ? modelName(route) : 'parent'
   })
-  return { ...(choices ?? { selection: 'unavailable' }), defaultModel }
+  return { ...(choices ?? { selection: 'unavailable' }), defaultModel,
+    generalTools, lastInThisChat:read(() => latestDelegation(store,task)) }
 }
 
 function expertCounts(registry) {
@@ -60,10 +87,12 @@ function expertCounts(registry) {
     ownerAuthorized: enabled.filter(role => role.access?.owner !== false).length }
 }
 
-function currentSettings(ctx, bot, conversation) {
+function currentSettings(ctx, bot, task, store) {
+  const {conversation} = task
   const { registry, channel, config, scheduler } = bot
   const { id } = channel
-  const main = kind => read(() => routeInfo(registry.models.current(id, kind)))
+  const main = (kind, chat) => read(() => routeInfo(registry.models.current(id, kind, chat)))
+  const targetCount = section => read(() => Object.keys(registry.models.main.targets(id, section)).length)
   const result = {
     channel: id,
     ownerCount: number(channel.owners.size),
@@ -71,9 +100,11 @@ function currentSettings(ctx, bot, conversation) {
       replyOn: channel.replyOn === 'all' ? 'all' : 'mention',
     },
     main: { owner: main('owner'), other: main('other'), group: main('group'),
+      currentChat: main('owner', conversation),
+      userOverrideCount: targetCount('users'), groupOverrideCount: targetCount('groups'),
       fallback: read(() => registry.models.main.fallback(id).map(routeInfo)) },
     experts: read(() => expertCounts(registry)),
-    delegation: delegationInfo(ctx),
+    delegation: delegationInfo(ctx, store, task),
     session: {
       session_gap_hours: read(() => number(config.sessionPolicy.hoursFor(id))),
       maxContinueRounds: roundPolicy(channel, conversation, config).limit,
@@ -128,7 +159,7 @@ export function registerOwnerConfig(runtime, parent, state) {
       },
       async get(candidate, options) {
         if (candidate.name !== name || !visible(options)) return
-        const data = currentSettings(runtime.ctx, bot, task.conversation)
+        const data = currentSettings(runtime.ctx, bot, task, runtime.hub.store)
         const content = [body, '## 当前机器人配置摘要（已脱敏）', '```json\n' + JSON.stringify(data, null, 2) + '\n```'].join('\n\n')
         return { ...summary, content }
       },

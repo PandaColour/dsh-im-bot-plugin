@@ -1,22 +1,25 @@
-import { candidates, digest, sameModel, notice, onModelFailure } from './model-routes.js'
+import { candidates, digest, sameModel, notice } from './model-routes.js'
 import { randomUUID } from 'node:crypto'
-import { fileTools, nativeDelegation, readTools } from './experts.js'
-import { expertPrompt, registerExperts, requestedExperts } from './expert-tools.js'
-import { protectExpert } from './expert-guard.js'
-import { allowedModels, automatic, dshSelection } from './expert-selection.js'
+import { readTools } from './experts.js'
+import { nativeDelegation } from './native-delegation.js'
+import { expertPrompt, isAnalysisOnly, registerExperts, requestedExperts } from './expert-tools.js'
+import { generalTools, protectExpert } from './expert-guard.js'
+import { allowedModels, automatic, dshSelection, permitsBackup } from './expert-selection.js'
+import { installRecovery } from './expert-recovery.js'
+import { claimExpert, expertRunKey } from './expert-claims.js'
+import { redactTaskText } from './redact-task-text.js'
 
 const blocked = (id, summary) => ({ id, status: 'blocked', summary })
 const active = task => ['running', 'background'].includes(task.status)
 // '@' cannot occur in a configured ID. The role exists only during delegation,
 // never in the expert registry, grants, or cross-request resume history.
 const general = {
-  id: '@general', name: '通用子智能体', model: 'inherit', fallback: [], tools: fileTools,
-  instructions: '只处理主 Agent 交付的本次任务。使用所给资料和本会话工作区文件。需要额外的数据或工具时向主 Agent 说明。',
+  id: '@general', name: '通用子智能体', model: 'inherit', fallback: 'inherit', tools: generalTools,
+  instructions: '只处理主 Agent 交付的本次任务。仅使用所给资料和本会话内明确指定的普通文件。禁止搜索目录、读取隐藏文件、凭据、配置或技能。需要额外的数据或工具时向主 Agent 说明。',
 }
 const receipts = reports => '专家已经执行。仅汇总以下回执和阻塞项，不重复委派。\n' + JSON.stringify(reports)
-const summaryOf = result => (result.output || []).filter(b => b.type === 'text')
-  .map(b => b.text).join('\n').trim().slice(0, 12000)
-  .replace(/\bsk-[\w-]{12,}|Bearer\s+\S+/gi, '[redacted]')
+const summaryOf = result => redactTaskText((result.output || []).filter(b => b.type === 'text')
+  .map(b => b.text).join('\n').trim()).slice(0, 12000)
 
 // Only identities reserved by the IM dispatcher participate in these listeners.
 // A web host can have many unrelated root and child agents alive at once.
@@ -46,12 +49,11 @@ export class ExpertRuntime {
     this.writers = new Set()
     ctx.on('agent/created', ({ agent }) => {
       const run = this.children.get(agent.id)
-      if (run) protectExpert(agent, run)
+      if (!run) return
+      run.agent = agent
+      protectExpert(agent, run)
     })
-    onModelFailure(ctx, ({agent, failure, provider}) => {
-      const run = this.children.get(agent?.id)
-      if (run && provider === run.provider) run.failure = failure
-    })
+    installRecovery(ctx, this.children)
     ctx.on('subagent/end', info => {
       const run = this.children.get(info.id)
       if (run) run.end.resolve({ stopReason: info.stopReason, output: info.lastAssistantMessage })
@@ -63,7 +65,7 @@ export class ExpertRuntime {
     if (task._expert) return
     const registry = this.hub.channels.get(task.conversation.channelId)?.registry
     if (!registry) return
-    task._expert = { registry, account: registry.account, runs: new Map(), controller: new AbortController() }
+    task._expert = { registry, account: registry.account, runs: new Map(), generalCount:0, controller: new AbortController() }
   }
 
   mount(parent, task) {
@@ -114,7 +116,14 @@ export class ExpertRuntime {
     }
     if (!Array.isArray(items) || !items.length || items.length > 8) throw new Error('每次可委派 1 到 8 个任务')
     const mounted = this.parents.get(parent)
-    const available = state.registry.list(task.conversation)
+    // Validate the whole batch before accepting any work. A missing expert
+    // cannot be replaced by placing a generic job earlier in the same call.
+    const available = new Map(state.registry.list(task.conversation).map(role => [role.id, role]))
+    if (items.some(item => typeof item?.task !== 'string' || !item.task.trim() ||
+        (item.id !== general.id && !available.has(item.id)))) {
+      state.rejected = '专家不可用或缺少任务'
+    }
+    if (state.rejected) return items.map(item => blocked(item?.id, state.rejected))
     const stop = state.controller.signal
     const abort = signal ? AbortSignal.any([stop, signal]) : stop
     return Promise.all(items.map(item => {
@@ -122,24 +131,45 @@ export class ExpertRuntime {
       if (dynamic && (mounted?.task !== task || !mounted.allowGeneral)) {
         return blocked(item.id, '本轮不允许通用委派，请使用指定的授权专家。')
       }
-      const role = dynamic ? general : available.find(s => s.id === item?.id)
-      if (!role || typeof item.task !== 'string' || !item.task.trim()) {
-        state.rejected = '专家不可用或缺少任务'
-        return blocked(item?.id, state.rejected)
-      }
+      const role = dynamic ? general : available.get(item.id)
       // A configured expert runs once per job. Distinct general analyses can
       // run in parallel, but a repeated tool call returns the same receipt.
-      const key = dynamic ? digest(item.task.trim()) : role.id
+      const key = expertRunKey(role.id, item.task)
       if (!state.runs.has(key)) {
         const request = mounted?.requests.find(r => r.id === role.id)
         if (request) item = { ...item, ...request }
-        const readOnly = (dynamic ? item.readOnly !== false : item.readOnly) ||
-          /只(?:读|分析|看|评估|出方案)|不要(?:改|写|修改)|先(?:给我|出)方案/.test(task.command || '')
+        const readOnly = dynamic || item.readOnly ||
+          (task._readOnly ?? isAnalysisOnly(task.command))
         const visible = new Set(parent.ctx.tools.getAll(parent).map(t => t.name))
         const allowed = new Set(role.tools.filter(t => visible.has(t) && (!readOnly || readTools.includes(t))))
         const writes = [...allowed].some(t => !readTools.includes(t))
-        const record = dynamic ? general.id + '#' + (state.runs.size + 1) : role.id
-        const start = () => this.run(task, parent, role, item, abort, allowed, writes, record)
+        const record = dynamic ? general.id + '#' + (++state.generalCount) : role.id
+        const start = async () => {
+          // A pending writer may have lost its grant before its predecessor finished.
+          if (abort.aborted || !active(task) || state.registry.account !== state.account ||
+              (!dynamic && !state.registry.list(task.conversation).some(r => digest(r) === digest(role)))) {
+            state.rejected = '任务已停止或专家授权已变更。'
+            return blocked(role.id, state.rejected)
+          }
+          const claim = claimExpert(this.hub.store, task, role.id, item.task)
+          let report = claim.cached
+          if (!report) {
+            try {
+              report = await this.run(task, parent, role, item, abort, allowed, writes, record)
+            } catch {
+              report = blocked(role.id, '未能核实执行状态，已停止委派。')
+            }
+            report = claim.finish(report)
+          } else {
+            task.experts ??= {}
+            task.experts[record] = { status:report.status, summary:report.summary, cached:true, time:Date.now() }
+            this.hub.store.setTask(task.id, task)
+          }
+          if (report.status !== 'completed' && task.experts?.[record]?.status !== report.status) {
+            state.rejected = report.summary
+          }
+          return report
+        }
         const work = writes && state.writeTail ? state.writeTail.then(start) : start()
         if (writes) state.writeTail = work
         state.runs.set(key, work)
@@ -175,9 +205,12 @@ export class ExpertRuntime {
     const main = task._modelPlan
     const primary = inherited ? { ...current, ...(role.reasoningEffort ? {reasoningEffort:role.reasoningEffort} : {}) }
       : selection?.route ?? role.model
+    if (dynamic && (!primary.provider || !primary.model)) {
+      return blocked(id, '无法确认通用委派的首选模型。')
+    }
     let backups = role.fallback
     if (backups === 'inherit') {
-      backups = role.model === 'inherit' && main ? main.routes.slice(main.choice.index+1)
+      backups = !dynamic && role.model === 'inherit' && main ? main.routes.slice(main.choice.index+1)
         : main?.backups ?? registry.models.main.fallback(task.conversation.channelId)
     }
     const routeList = candidates(primary,backups)
@@ -187,10 +220,14 @@ export class ExpertRuntime {
     const route = routes[0]
     const key = digest([account, task.conversationKey, task.conversation.kind, task.conversation.principal.id,
       task.workspace, role, [...allowed], route.provider, route.model, route.reasoningEffort])
-    let fallback = false
+    const permitted = (candidate, index) => index === 0
+      ? !selection?.permitted || selection.permitted()
+      : !dynamic || permitsBackup(this.ctx, parent, candidate)
+    const routeHistory = []
+    let run
     const log = (status, summary, childId) => {
       task.experts ??= {}
-      task.experts[record] = { key, status, summary, childId, fallback, rootId: parent.id, time: Date.now() }
+      task.experts[record] = { key, status, summary, childId, routeHistory, fallback: run?.choice?.index > 0, rootId: parent.id, time: Date.now() }
       this.hub.store.setTask(task.id, task)
       return { id, status, summary }
     }
@@ -212,44 +249,50 @@ export class ExpertRuntime {
         previous && '之前的结果摘要（仅作参考）\n' + previous.summary,
         '本次任务\n' + item.task,
       ].filter(Boolean).join('\n\n')
-      const run = { task, parent, api, allowed, signal, prompt, log, authorized, dynamic, permitted:selection?.permitted, dirty: false }
-      // Keep the summary, but retry the configured route instead of resuming a fallback child.
-      const resume = previous?.rootId === parent.id && !previous.fallback ? previous.childId : undefined
+      const notify = () => {
+        if (!run.choice.index || run.lastNotice === run.choice.index || !authorized() || signal.aborted) return
+        run.lastNotice = run.choice.index
+        const subject = dynamic ? '通用委派 ' + record.split('#')[1] : '专家「' + role.name + '」'
+        const bot = this.hub.channels.get(task.conversation.channelId)
+        const text = redactTaskText(notice(run.choice, subject + '的模型')).replace(/[\r\n]+/g,' ')
+        // Messaging must never block or repeat a child activation.
+        if (bot?.registry === registry) void bot.notifyExpertRoute?.(task, text).catch(() => {})
+      }
+      run = { task, parent, api, allowed, signal, prompt, log, authorized, dynamic,
+        router, routes, permitted, mutations:new Set(), notify, routeHistory }
+
+      // Only pre-acceptance errors can lead to a fresh activation. Once DSH
+      // owns a child, installRecovery is the sole authority for failover.
       let result
-      let choice = await router.pick(routes)
-      while (choice) {
-        run.provider = choice.selection?.provider
-        fallback = choice.index > 0
-        const model = !fallback && inherited
-          ? (role.reasoningEffort ? {reasoningEffort:role.reasoningEffort} : undefined) : choice.selection
-        const child = !fallback && resume || undefined
+      run.choice = await router.pick(routes, 0, undefined, permitted)
+      while (run.choice) {
+        const {index, selection: selected} = run.choice
+        const model = index === 0 && inherited
+          ? (role.reasoningEffort ? {reasoningEffort:role.reasoningEffort} : undefined) : selected
+        const resume = !index && previous?.rootId === parent.id && !previous.fallback ? previous.childId : undefined
         try {
           try {
-            result = await this.execute(run, model, child)
+            result = await this.execute(run, model, resume)
           } catch (err) {
-            if (err.code !== 'NOT_RESUMABLE' || !child || run.accepted) throw err
+            if (err.code !== 'NOT_RESUMABLE' || !resume || run.accepted) throw err
             result = await this.execute(run, model)
           }
-          if (result.stopReason !== 'error' || !run.failure) break
+          break
         } catch (err) {
-          if (run.accepted || signal.aborted) throw err
+          if (run.accepted || run.agent || signal.aborted) throw err
           if (err.code === 'EXPERT_ROUTE_REVOKED') return log('blocked', 'DSH 模型授权已变更。')
-          run.failure = err
+          const reason = router.fail(selected, err)
+          if (!reason || !authorized()) break
+          run.choice = await router.pick(routes, index+1, reason, permitted)
         }
-        const reason = router.fail(choice.selection,run.failure)
-        if (!reason || run.dirty || signal.aborted || !authorized()) break
-        choice = await router.pick(routes,choice.index+1,reason)
       }
+      const choice = run.choice
       if (!result || !choice) return log('blocked', '专家模型与备用模型不可用，已停止。', run.childId)
       if (signal.aborted || result.stopReason === 'aborted') return log('cancelled', '已停止。', run.childId)
       if (!authorized()) return log('blocked', '专家配置或授权已变更。')
       const summary = summaryOf(result)
       if (result.stopReason !== 'completed' || !summary) {
         return log('blocked', summary || '未收到有效完成回执，请核对执行情况。', run.childId)
-      }
-      if (fallback && choice.selection?.model) {
-        task._expertRouteNotices ??= new Set()
-        task._expertRouteNotices.add(notice(choice, '专家「' + role.name + '」的模型'))
       }
       return log('completed', summary, run.childId)
     } catch {
@@ -264,10 +307,9 @@ export class ExpertRuntime {
     signal.throwIfAborted()
     if (!run.authorized()) throw new Error('专家不可用')
     // Preflight and cold resume are asynchronous. Both can outlive a grant.
-    if (run.permitted && !run.permitted()) {
+    if (!run.permitted(run.choice.selection, run.choice.index)) {
       throw Object.assign(new Error('DSH 模型授权已变更。'), {code:'EXPERT_ROUTE_REVOKED'})
     }
-    run.failure = undefined
     run.accepted = false
     const childId = resume || randomUUID()
     if (this.children.has(childId)) throw new Error('专家仍在运行')
@@ -295,6 +337,7 @@ export class ExpertRuntime {
       }
       run.accepted = true
       if (signal.aborted) interrupt()
+      else run.notify()
       return await (activation?.result ?? run.end.promise)
     } finally {
       signal.removeEventListener('abort', interrupt)

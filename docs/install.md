@@ -104,7 +104,8 @@ connections and require no public callback URL.
    Use `/status` in either conversation to inspect its own tasks.
 
 The IM default follows Web. A channel or chat type can override the model
-and reasoning effort. Configure providers and their credentials in DSH.
+and reasoning effort. In **主 Agent**, you can also choose a model for a
+specific private user or group. Configure providers and credentials in DSH.
 
 ## Tasks and operation
 

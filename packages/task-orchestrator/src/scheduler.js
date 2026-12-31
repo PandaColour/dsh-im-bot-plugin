@@ -140,18 +140,20 @@ export class ScheduleManager {
       return current
     })
     if (!task) return
-    const owner = isOwnerChat(bot.channel, conversation)
+    const permissionMode = isOwnerChat(bot.channel, conversation) ? 'danger-full-access' : 'workspace-write'
     let answer
     let failure, routeNotice, noReplay
     try {
-      const template = preparePrompt({ responseRoot: bot.workspaces?.root, workspace, conversation, channel: bot.channel, taskOnly: true })
+      const template = preparePrompt({
+        responseRoot: bot.workspaces?.root, workspace, conversation, channel: bot.channel, taskOnly: true, permissionMode,
+      })
       const result = await this.run({
         responseRoot: bot.workspaces?.root, conversationId: conversation.conversationId,
         systemPrompt: scheduledSystemPrompt(template),
         channelId: conversation.channelId, conversation,
         cwd: workspace,
         prompt: buildScheduledPrompt({ title: task.title, text: task.command, tool: task.tool, timing: { type: task.type } }),
-        permissionMode: owner ? 'danger-full-access' : 'workspace-write',
+        permissionMode,
       })
       routeNotice = result.routeNotice
       noReplay = result.noReplay

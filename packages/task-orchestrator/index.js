@@ -31,6 +31,7 @@ export function apply(ctx, { root, profile, tasks = {} }) {
     logger: console,
   })
   runtime.hub = hub
+  models.main.hub = hub
   runtime.experts = new ExpertRuntime(ctx, hub)
   const scheduler = new ScheduleManager(hub, {
     concurrency: tasks.schedulerConcurrency,

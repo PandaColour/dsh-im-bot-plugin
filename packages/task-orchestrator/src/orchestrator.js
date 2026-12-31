@@ -11,8 +11,9 @@ import { preparePrompt, promptMetadata } from './prompt.js'
 import { firstTurn, nextTurn, roundPolicy } from './continue.js'
 import { clearWorkerState } from './worker-state.js'
 import { ExpertRegistry } from './experts.js'
-import { requestedExperts } from './expert-tools.js'
+import { isAnalysisOnly, requestedExperts } from './expert-tools.js'
 import { DurationStats } from './duration-stats.js'
+import { redactTaskText } from './redact-task-text.js'
 import { contextChanged, copySession, handoffBinding, matchesPending, settleBinding } from './handoff.js'
 
 function defaultLogger(level, message, meta) {
@@ -90,6 +91,12 @@ export class TaskOrchestrator {
       }
     }
     await this.send(task.conversation, quote ? { ...payload, replyTo: task.messageId } : payload)
+  }
+
+  async notifyExpertRoute(task, text) {
+    if (this.stopped || task.account !== this.registry?.account) return
+    await this._sendTask(task, {text}, {modelReply:true})
+      .catch(error => this.log('warn','expert route notice failed',errorText(error)))
   }
 
   async recoverBranches() {
@@ -602,7 +609,7 @@ export class TaskOrchestrator {
       }
       this._save(task, {
         runtimeType: TASK_TYPES.BRANCH, status: TASK_STATUS.BACKGROUND,
-        forkedSessionId: '', forkTrigger: trigger, alias: alias || task.alias,
+        forkedSessionId: '', forkTrigger: trigger, alias: redactTaskText(alias || task.alias),
       }, handoffBinding(binding, task, trigger, Number(this.clock())))
       this._detachTask(task)
       return { ok: true, activated: true, jobId: task.id, trigger, forkedSessionId: '' }
@@ -617,7 +624,7 @@ export class TaskOrchestrator {
     while (!this.stopped && task.status !== TASK_STATUS.CANCELED) {
       if (!current?.ok) {
         // Replaying the original input after a continuation could repeat side effects.
-        if (current?.noReplay || round !== 1 || restarted || task.experts || task.runtimeType === TASK_TYPES.BRANCH || !(Number(this.config.sessionRetries) > 0)) {
+        if (current?.noReplay || corrections > 0 || round !== 1 || restarted || task.experts || task.runtimeType === TASK_TYPES.BRANCH || !(Number(this.config.sessionRetries) > 0)) {
           return this._finish(task, { ok: false, error: current?.error || 'task failed' })
         }
         restarted = true
@@ -626,10 +633,8 @@ export class TaskOrchestrator {
         current = await session.result
         continue
       }
-      const notices = [current.routeNotice, ...(task._expertRouteNotices || [])].filter(Boolean)
-      if (notices.length) {
-        task._expertRouteNotices?.clear()
-        await this._sendTask(task, {text:notices.join('\n')}, {modelReply:true})
+      if (current.routeNotice) {
+        await this._sendTask(task, {text:current.routeNotice}, {modelReply:true})
           .catch(error => this.log('warn','model notice failed',errorText(error)))
       }
       if (task._expert?.rejected) return this._finish(task, { ok: false, error: task._expert.rejected })
@@ -652,7 +657,7 @@ export class TaskOrchestrator {
         if ((!task._ackOnly || !followup) && task._requests?.some(({ id }) => !task.experts?.[id])) {
           return this._finish(task, { ok: false, error: '未收到指定专家的回执，请核实任务状态。' })
         }
-        const exhausted = task.runtimeType === TASK_TYPES.BRANCH && answer.continue && round >= policy.limit
+        const exhausted = answer.continue && round >= policy.limit
         if (!followup && !exhausted) return this._finish(task, { ok: true, answer })
         if (answer.action) {
           await this._sendTask(task, answerPayload(answer), { modelReply: true })
@@ -672,7 +677,7 @@ export class TaskOrchestrator {
         corrections = 0
       }
       try {
-        session = await session.followup(followup)
+        session = await session.followup(followup, { correction: !parsed.ok })
         current = await session.result
       } catch (error) {
         current = { ok: false, error: errorText(error) }
@@ -719,7 +724,7 @@ export class TaskOrchestrator {
       const done = this._save(task, {
         status: TASK_STATUS.FAILED,
         finishedAt: nowIso(this.clock),
-        error: result?.error || 'task failed',
+        error: redactTaskText(result?.error || 'task failed'),
       })
       await this._sendTask(task, {
         text: `任务失败（Job ID: ${task.id}）：${done.error}`,
@@ -787,11 +792,13 @@ export class TaskOrchestrator {
       conversationKey: key,
       conversation,
       workspace,
-      alias: String(alias || ''),
+      alias: redactTaskText(alias),
       messageId: String(messageId || ''), historySeq,
       account: this.registry?.account,
       botAccount: this.channel.id === 'lark' ? this.channel.profile : undefined,
-      command: String(command || '').slice(0, 500),
+      command: redactTaskText(command).slice(0, 500),
+      // A redacted or shortened label can lose an explicit read-only instruction.
+      _readOnly: isAnalysisOnly(command),
       sessionId: '',
       status: TASK_STATUS.QUEUED,
       createdAt: nowIso(this.clock),

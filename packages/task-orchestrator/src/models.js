@@ -22,10 +22,10 @@ export class ImModels {
     this.overrides = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : {}
   }
 
-  current(channel, kind) {
+  current(channel, kind, conversation) {
     const base = selection(this.overrides[channel] ?? this.overrides.default
       ?? this.ctx.get('agentDefaultModel')?.currentSelection())
-    return kind ? this.main.resolve(channel, kind, base) : base
+    return kind ? this.main.resolve(channel, kind, base, conversation) : base
   }
 
   async catalog() {

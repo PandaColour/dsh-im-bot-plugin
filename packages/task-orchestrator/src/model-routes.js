@@ -100,15 +100,22 @@ export class ModelRoutes {
   fail(route, error) {
     const reason = failureKind(error)
     if (reason && route?.provider) {
-      const key = this.keys(route)[reason === 'effort' ? 2 : reason === 'model' ? 1 : 0]
+      const failure = error?.failure ?? error
+      const limited = /^(RATE_LIMIT|HTTP_429|429)$/i.test(failure.code) || Number(failure.status ?? failure.statusCode) === 429
+      const modelOnly = reason === 'model' || (reason === 'transient' && !limited)
+      const key = this.keys(route)[reason === 'effort' ? 2 : modelOnly ? 1 : 0]
       this.blocks.set(key, { reason, until:this.now() + seconds[reason] * 1000 })
     }
     return reason
   }
 
-  async pick(routes, start = 0, reason) {
+  async pick(routes, start = 0, reason, permitted) {
     for (let i = start; i < routes.length; i++) {
       const selection = routes[i]
+      if (permitted && !permitted(selection, i)) {
+        if (i === 0) return null // A revoked primary is not a model outage.
+        continue
+      }
       // A parent with no explicit selection delegates to DSH defaults.
       if (!selection?.provider) return { selection, index:i, reason }
       const blocked = this.keys(selection).map(k=>this.blocks.get(k)).find(b=>b?.until > this.now())
@@ -118,8 +125,10 @@ export class ModelRoutes {
       }
       try {
         await this.ctx?.get?.('llm')?.resolveCallConfig?.(selection)
+        if (permitted && !permitted(selection, i)) return null
         return {selection, index:i, reason}
       } catch (error) {
+        if (permitted && !permitted(selection, i)) return null
         const kind = this.fail(selection,error)
         if (!kind) return null // Stop on an unclassified error without exposing upstream details.
         reason ||= kind

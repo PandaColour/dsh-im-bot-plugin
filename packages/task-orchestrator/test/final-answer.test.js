@@ -32,9 +32,9 @@ function fakeRuntime() {
     return {
       sessionId,
       result: null,
-      async followup(text) {
+      async followup(text, options) {
         const d = deferred()
-        calls.push({ input: { text }, ...d })
+        calls.push({ input: { text, ...options }, ...d })
         return { sessionId, result: d.promise, followup: this.followup.bind(this), cancel() {} }
       },
       cancel() {},
@@ -70,14 +70,18 @@ const message = (id = 'm1') => ({
   principal: { id: 'u', isOwner: false },
 })
 
-test('invalid final_answer triggers same-session correction', async () => {
+test('invalid final_answer marks only the same-session correction as tool-free', async () => {
   const runtime = fakeRuntime()
   const { channel, orchestrator } = setup(runtime)
   const pending = orchestrator.handleIncoming(message())
   await waitFor(() => runtime.calls.length === 1)
   runtime.calls[0].resolve({ ok: true, text: 'not json' })
   await waitFor(() => runtime.calls.length === 2)
-  runtime.calls[1].resolve({ ok: true, text: '{"action":true,"reply_text":"fixed"}' })
+  assert.equal(runtime.calls[1].input.correction, true)
+  runtime.calls[1].resolve({ ok: true, text: '{"action":false,"continue":true}' })
+  await waitFor(() => runtime.calls.length === 3)
+  assert.equal(runtime.calls[2].input.correction, false)
+  runtime.calls[2].resolve({ ok: true, text: '{"action":true,"reply_text":"fixed"}' })
   const task = await pending
   assert.equal(task.status, 'done')
   assert.equal(channel.sent.at(-1).text, 'fixed')
@@ -97,7 +101,7 @@ test('runtime error starts a new session once', async () => {
   assert.equal(channel.sent.at(-1).text, 'new session')
 })
 
-test('context error during correction also starts a new session', async () => {
+test('a correction error never replays the original work in another session', async () => {
   const runtime = fakeRuntime()
   const { channel, orchestrator } = setup(runtime)
   const pending = orchestrator.handleIncoming(message('m-context-correction'))
@@ -105,10 +109,9 @@ test('context error during correction also starts a new session', async () => {
   runtime.calls[0].resolve({ ok: true, text: 'not json' })
   await waitFor(() => runtime.calls.length === 2)
   runtime.calls[1].resolve({ ok: false, error: 'context window exceeded', code: 'CONTEXT_WINDOW_EXCEEDED' })
-  await waitFor(() => runtime.calls.length === 3)
-  assert.equal(runtime.calls[2].input.fresh, true)
-  runtime.calls[2].resolve({ ok: true, text: '{"action":true,"reply_text":"recovered"}' })
+  await waitFor(() => runtime.calls.length === 3 || channel.sent.length > 0)
+  assert.equal(runtime.calls.length, 2)
   const task = await pending
-  assert.equal(task.status, 'done')
-  assert.equal(channel.sent.at(-1).text, 'recovered')
+  assert.equal(task.status, 'failed')
+  assert.match(channel.sent.at(-1).text, /context window exceeded/)
 })

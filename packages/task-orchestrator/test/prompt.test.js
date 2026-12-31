@@ -27,6 +27,7 @@ function fixture(t) {
         const id = opts.sessionId
         const local = []
         const agent = {
+          session: { id },
           followup(input) {
             const text = local.map(s => typeof s.text === 'function' ? s.text() : s.text).join('\\n')
             calls.push({ id, text, input: input.content[0].text })
@@ -116,6 +117,63 @@ test('private identities and symlinked overlays cannot leak another conversation
   assert.doesNotMatch((await send()).text, /SECRET|私聊 private/)
 })
 
+test('data_boundary distinguishes verified Owner privacy from ordinary and group directory limits', t => {
+  const { root, group, channel, bot } = fixture(t)
+  for (const kind of ['group', 'user']) {
+    fs.writeFileSync(path.join(root, kind, 'system_prompt.md'), '边界[{{data_boundary}}] 权限[{{mode_note}}]')
+  }
+  const render = (conversation, permissionMode) => preparePrompt({
+    responseRoot: root, workspace: bot.workspaces.resolve(conversation), channel, conversation, permissionMode,
+  }).render()
+  const dm = { ...group, kind: 'private', conversationId: 'admin-dm' }
+  const owner = render(dm, 'read-only')
+  assert.match(owner, /边界\[.*Owner.*必要.*脱敏/s)
+  assert.match(owner, /密钥.*token.*密码/)
+  assert.match(owner, /其他会话.*私人信息/)
+  assert.match(owner, /权限\[Owner 私聊.*只读.*建议/)
+  assert.doesNotMatch(owner, /编辑对应会话|可读写|允许写入/)
+  assert.match(render(dm, 'danger-full-access'), /破坏性操作前.*确认/)
+  assert.match(render(group, 'workspace-write'), /群聊.*适合全群查看/)
+  channel.owners.clear()
+  for (const conversation of [dm, group]) {
+    const text = render(conversation, 'danger-full-access')
+    assert.match(text, /边界\[.*本会话工作目录.*其他用户.*其他群.*配置.*日志/s)
+    assert.doesNotMatch(text, /\{\{data_boundary\}\}|Owner 私聊|完整权限|跨会话维护/)
+    assert.ok(!text.includes(path.join(root, 'group/system_prompt.md')))
+    assert.match(render(conversation, 'read-only'), /只读.*建议/)
+  }
+})
+
+test('built-in IM context uses live DSH policy, ignoring message metadata and keeping the session', async t => {
+  const { hub, group, send } = fixture(t)
+  let mode = 'read-only'
+  const lookups = []
+  hub.runtime.ctx.get = name => name === 'sandboxPolicy' ? {
+    resolve({ session }) { lookups.push(session.id); return { mode } },
+  } : undefined
+  const first = await send({ ...group, metadata: { permissionMode: 'danger-full-access' } })
+  assert.match(first.text, /只读.*建议/)
+  assert.match(first.text, /数据边界.*其他用户.*其他群/s)
+  assert.doesNotMatch(first.text, /可读写|完整权限|允许写入/)
+  mode = 'workspace-write'
+  const next = await send()
+  assert.equal(next.id, first.id)
+  assert.match(next.text, /工作区写入.*本会话工作目录/)
+  assert.doesNotMatch(next.text, /只读模式/)
+  assert.deepEqual(lookups, [first.id, first.id])
+})
+
+test('an unavailable DSH policy leaves the IM boundary intact without asserting write access', async t => {
+  const { hub, send } = fixture(t)
+  hub.runtime.ctx.get = name => name === 'sandboxPolicy' ? {
+    resolve() { throw new Error('sandbox policy unavailable') },
+  } : undefined
+  const { text } = await send()
+  assert.match(text, /本群的会话工作目录/)
+  assert.match(text, /写入须符合当前 DSH 权限/)
+  assert.doesNotMatch(text, /当前为工作区写入模式|sandbox policy unavailable/)
+})
+
 test('scheduler re-renders task prompts at execution and does not expose chat controls', async t => {
   const { root, workspace, send, store, hub } = fixture(t)
   const runs = []
@@ -135,6 +193,7 @@ test('scheduler re-renders task prompts at execution and does not expose chat co
     assert.equal(run.responseRoot, root)
     assert.equal(run.conversationId, 'team')
     assert.match(run.systemPrompt, /模板 group 群一/)
+    assert.match(run.systemPrompt, /工作区写入.*本会话工作目录/)
     assert.ok(run.systemPrompt.includes('专属 ' + revision))
     assert.doesNotMatch(run.systemPrompt, /branch_fork|Owner 私聊维护|监控任务/)
     assert.doesNotMatch(run.prompt, /模板 group|专属/)

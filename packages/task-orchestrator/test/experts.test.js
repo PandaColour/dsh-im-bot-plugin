@@ -17,7 +17,7 @@ function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'experts-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const channel = { id: 'lark', profile: 'bot', owners: new Set(['admin']) }
-  const models = { main: { fallback: () => [] }, async catalog() { return { models: [primary] } } }
+  const models = { main: { fallback: () => [], targets: () => ({}) }, async catalog() { return { models: [primary] } } }
   const registry = new ExpertRegistry(dir, channel, models)
   return { dir, registry, channel }
 }
@@ -98,6 +98,15 @@ function runtimeFixture(t) {
       calls.push({ ...spec, done })
       const child = { id: spec.childId, session: { header: { parentSession: spec.parent.id, origin: 'subagent' } },
         ctx: { on() {}, tools: { getAll: parent.ctx.tools.getAll, restrict() {}, setRoot() {}, guard(fn) { guards.set(spec.childId, fn) } } } }
+      const call = calls.at(-1)
+      call.child = child
+      call.selected = []
+      call.followups = []
+      child.model = {
+        current: () => call.selected.at(-1) ?? spec.agentOptions ?? spec.parent.model?.current(),
+        select: route => call.selected.push(route),
+      }
+      child.followup = m => call.followups.push(m)
       events['agent/created']({ agent: child })
       return { result: done.promise }
     },
@@ -249,35 +258,60 @@ test('multiple writers in one job queue, revoke takes effect before another tool
   assert.equal(calls.length, 1)
 })
 
-test('model fallback runs once on a provider failure, never replays writes', async t => {
+async function failModel(events, call, failure, options = {}) {
+  const agent = call.child
+  const signal = new AbortController().signal
+  await events['agent/request-finish']({agent, signal, config:agent.model.current(),
+    reason:{kind:'error',failure}}, () => options.action)
+  options.beforeIdle?.()
+  events['agent/error']?.({agent, error:{failure}})
+  events['agent/status']?.({agent, status:'idle'})
+}
+
+test('same child recovers after file writes, suppresses duplicates and keeps subsequent tasks on primary', async t => {
   const { service, job, calls, done, parent, registry, events, guards } = runtimeFixture(t)
   const backup = {provider:'backup', model:'backup-model'}
   registry.models.catalog = async () => ({models:[primary,backup]})
   await registry.manage(owner, { ...config, tools: ['write'], model: primaryKey, fallback: [{model:modelKey(backup)}] })
-  const pending = service.delegate(job(), parent, [{ id: 'audit', task: '更新' }])
-  const step = () => new Promise(resolve => setImmediate(resolve))
-  await step()
-  const fail = async i => {
-    await events['agent/request-finish']({ agent: { id: calls[i].childId }, config:{provider:'p'},
-      signal:new AbortController().signal, reason:{kind:'error',failure:{code:'SERVER'}} }, () => {})
-    calls[i].done.resolve({ stopReason: 'error' })
-    await step()
-  }
-  assert.equal(calls[0].agentOptions.model, 'm')
-  await fail(0)
-  assert.equal(calls.length, 2)
-  assert.deepEqual(calls[1].agentOptions, backup)
-  done(1)
+  const task = job()
+  const pending = service.delegate(task, parent, [{ id: 'audit', task: '原始任务' }])
+  await nextTick()
+  const call = calls[0]
+  const guard = guards.get(call.childId)
+  assert.equal(guard({name:'write',arguments:{file_path:'a.txt',content:'same'}}),undefined)
+  await failModel(events, call, {code:'SERVER'})
+  assert.deepEqual(call.selected,[backup])
+  assert.equal(call.followups.length,1)
+  assert.doesNotMatch(call.followups[0].content[0].text,/原始任务/)
+  assert.match(call.followups[0].content[0].text,/回执/)
+  assert.match(guard({name:'write',arguments:{content:'same',file_path:'./a.txt'}}),/重复/)
+  assert.equal(guard({name:'write',arguments:{file_path:'b.txt',content:'next'}}),undefined)
+  done(0)
   assert.equal((await pending)[0].status, 'completed')
-  registry.models.routes.now = () => Date.now() + 31000 // transient cooldown has elapsed
+  assert.equal(task.experts.audit.childId,call.childId)
+  assert.equal(calls.length,1)
+  registry.models.routes.now = () => Date.now() + 31000
   const next = service.delegate(job(), parent, [{ id: 'audit', task: '更新', resume:true }])
-  await step()
-  assert.equal(calls[2].agentOptions?.model, 'm')
-  assert.match(calls[2].prompt[0].text, /之前的结果摘要/)
-  assert.equal(guards.get(calls[2].childId)({ name: 'write', arguments: { file_path: 'x' } }), undefined)
-  await fail(2)
-  assert.equal((await next)[0].status, 'blocked')
-  assert.equal(calls.length, 3)
+  await nextTick()
+  assert.equal(calls[1].agentOptions?.model, 'm')
+  assert.match(calls[1].prompt[0].text, /之前的结果摘要/)
+  done(1)
+  await next
+})
+
+test('never replays an accepted activation on a failed or uncertain external operation', async t => {
+  const {service, job, calls, parent, registry, events, guards} = runtimeFixture(t)
+  registry.models.main.fallback = () => [{provider:'q',model:'q'}]
+  await registry.manage(owner,{...config,model:primaryKey,tools:['query_database']})
+  const pending = service.delegate(job(),parent,[{id:'audit',task:'更新'}])
+  await nextTick()
+  assert.equal(guards.get(calls[0].childId)({name:'query_database'}),undefined)
+  await failModel(events,calls[0],{code:'AUTH'})
+  assert.deepEqual(calls[0].followups,[])
+  calls[0].done.resolve({stopReason:'error'})
+  await nextTick()
+  assert.equal(calls.length,1)
+  assert.equal((await pending)[0].status,'blocked')
 })
 
 test('model keys disambiguate Web models, privileged tools cannot be granted', async t => {
@@ -385,7 +419,9 @@ test('creating an expert never replaces a retained skill that appeared during mo
 })
 
 test('experts share ordered backups and skip routes already exhausted by the current main session',async t=>{
-  const {registry,service,job,parent,calls,done,events}=runtimeFixture(t)
+  const {registry,service,job,parent,calls,done,events,hub}=runtimeFixture(t)
+  const notices = []
+  hub.channels.get('lark').notifyExpertRoute = async (task,text) => notices.push(text)
   const route=(p,effort)=>({provider:p,model:p,...effort&&{reasoningEffort:effort}})
   const main=route('a'), current=route('b','high'), last=route('c','max')
   registry.models.main={fallback:()=>[current,last]}
@@ -399,31 +435,28 @@ test('experts share ordered backups and skip routes already exhausted by the cur
   await step()
   assert.equal(calls[0].agentOptions,undefined)
   assert.equal(typeof events['agent/request-finish'],'function')
-  await events['agent/request-finish']({agent:{id:calls[0].childId},config:{provider:'b'},signal:new AbortController().signal,
-    reason:{kind:'error',failure:{code:'AUTH'}}},()=>{})
-  calls[0].done.resolve({stopReason:'error'})
-  await step()
-  assert.deepEqual(calls[1]?.agentOptions,last)
-  done(1)
+  await failModel(events,calls[0],{code:'AUTH'})
+  assert.deepEqual(calls[0].selected,[last])
+  done(0)
   assert.equal((await pending)[0].status,'completed')
   assert.equal(task.experts.audit.fallback,true)
-  assert.match([...task._expertRouteNotices][0],/专家.*已切换至 c/)
+  assert.match(notices[0],/专家.*已切换至 c/)
   registry.models.routes.now = () => Date.now() + 301000 // credentials recovered
   const [a,b,c]=await registry.manage(owner,{action:'models'})
   await registry.manage(owner,{...config,model:b.key,fallback:[{model:c.key,reasoningEffort:'max'},{model:a.key}]})
   const second=service.delegate(job(),parent,[{id:'audit',task:'固定相同模型'}])
   await step()
-  assert.deepEqual(calls[2].agentOptions,current)
-  done(2)
+  assert.deepEqual(calls[1].agentOptions,current)
+  done(1)
   await second
   await registry.manage(owner,{...config,fallback:[]})
   const stop=service.delegate(job(),parent,[{id:'audit',task:'禁止回退'}])
   await step()
-  await events['agent/request-finish']({agent:{id:calls[3].childId},config:{provider:'b'},
+  await events['agent/request-finish']({agent:{id:calls[2].childId},config:{provider:'b'},
     signal:new AbortController().signal,reason:{kind:'error',failure:{code:'SERVER'}}},()=>{})
-  calls[3].done.resolve({stopReason:'error'})
+  calls[2].done.resolve({stopReason:'error'})
   assert.equal((await stop)[0].status,'blocked')
-  assert.equal(calls.length,4)
+  assert.equal(calls.length,3)
 })
 
 test('chat context tools are session-bound, Owner-only for settings and recheck current grants',async t=>{
@@ -734,6 +767,7 @@ test('generic child is workspace scoped and cannot acquire role instructions or 
   const guard = guards.get(calls[0].childId)
   assert.doesNotMatch(calls[0].prompt[0].text,/专有指令|提供证据/)
   const args = {file_path:'data.csv'}
+  fs.writeFileSync(path.join(task.workspace,args.file_path),'sales')
   assert.equal(guard({name:'read',arguments:args}),undefined)
   assert.ok(guard({name:'read',arguments:{file_path:'../other/data.csv'}}))
   assert.ok(guard({name:'read',arguments:args,host:{id:'dev'}}))
@@ -765,9 +799,13 @@ test('generic tasks use live DSH defaults, reject unauthorized routes and cannot
   assert.deepEqual(calls[0].agentOptions,{...pro,reasoningEffort:undefined})
   const guard = guards.get(calls[0].childId)
   const write = {name:'write',arguments:{file_path:'summary.md'}}
-  assert.equal(guard(write),undefined)
-  second.status='canceled'
   assert.ok(guard(write))
+  assert.match(calls[0].prompt[0].text,/不得修改/)
+  fs.writeFileSync(path.join(second.workspace,'summary.md'),'ready')
+  const read = {...write,name:'read'}
+  assert.equal(guard(read),undefined)
+  second.status='canceled'
+  assert.ok(guard(read))
   done(0)
   assert.equal((await pending)[0].status,'blocked')
 })
@@ -794,7 +832,8 @@ test('child-local additions stay out of declarations and execution, including af
   service.mount(parent,task)
   const pending = service.delegate(task,parent,[general])
   await nextTick()
-  const additions = [{name:'read'}]
+  const additions = [{name:'read'},{name:'glob'},{name:'grep'},{name:'write'}]
+  parent.ctx.tools.getAll = () => additions
   const source = {getAll:()=>additions,get:name=>additions.find(t=>t.name===name)}
   let root = source, guard, assemble, cwd = task.workspace
   const child = {
@@ -815,6 +854,7 @@ test('child-local additions stay out of declarations and execution, including af
   assert.equal(root.get('cua_run_code',child),undefined)
   assert.ok(guard({name:'cua_run_code',arguments:{}}))
   const read = {name:'read',arguments:{file_path:'sales.csv'}}
+  fs.writeFileSync(path.join(cwd,read.arguments.file_path),'sales')
   assert.equal(guard(read),undefined)
   cwd=path.dirname(cwd)
   assert.ok(guard(read))
@@ -823,4 +863,238 @@ test('child-local additions stay out of declarations and execution, including af
   assert.deepEqual(result.sections,[sections[1]])
   done(0)
   await pending
+})
+
+test('general delegates can only read ordinary non-sensitive files, including in Owner DMs', async t => {
+  const {service,parent,job,calls,guards,done,dir} = await selectionFixture(t)
+  const names = ['read','read_image','grep','glob','write','edit','apply_patch','query_database']
+  parent.ctx.tools.getAll = () => names.map(name => ({name}))
+  const sensitive = [
+    '.env','nested/.git/config','.im-bot-root','nested/.hidden','nested/Bot.YML','settings.xml',
+    'skills/review/instructions.md','SKILL.md','dsh-home/a.txt','lark-home/a.txt','base-env/a.txt',
+    'state.json','state/prompts/worker.md','worker.patch.yaml','nested/subagents.yaml','personal_prompt.md',
+    'bot-lark.json','models.json','main-agents.json','session-policy.json','scheduled.json','lark-cli-home/a.txt',
+    'system_prompt.md','history.sqlite','orchestrator.json','expert-claims.sqlite','secrets.json',
+    'nested/credential','id_rsa','id_ed25519','a.key','b.pem','c.p12','d.pfx','e.jks','f.keystore',
+  ]
+  for (const relative of [...sensitive,'records/report.csv','photo.png','original.csv']) {
+    const file = path.join(dir,relative)
+    fs.mkdirSync(path.dirname(file),{recursive:true})
+    fs.writeFileSync(file,'sample')
+  }
+  fs.symlinkSync(path.join(dir,'records'),path.join(dir,'linked'),'dir')
+  fs.symlinkSync(path.join(dir,'photo.png'),path.join(dir,'alias.png'))
+  fs.linkSync(path.join(dir,'original.csv'),path.join(dir,'hard.csv'))
+  for (const actor of [owner,group,other]) {
+    const task = job(actor)
+    service.mount(parent,task)
+    const index = calls.length
+    const pending = service.delegate(task,parent,[{...general,readOnly:false}])
+    await nextTick()
+    const guard = guards.get(calls[index].childId)
+    for (const name of ['read','read_image']) {
+      const read = file_path => guard({name,arguments:{file_path}})
+      for (const file of ['./records/report.csv',path.join(dir,'photo.png'),path.join(fs.realpathSync(dir),'photo.png')]) {
+        assert.equal(read(file),undefined,file)
+      }
+      for (const file of [...sensitive,'records','missing.txt','records/../photo.png','linked/report.csv',
+        'alias.png','original.csv','hard.csv','../outside','~/.env','$HOME/file',path.join(dir,'state.json')]) {
+        assert.ok(read(file),file)
+      }
+      for (const args of [{path:'photo.png'},{file_path:'photo.png',path:'../other'},
+        {file_path:'photo.png',sandbox_permissions:'require_escalated'}]) {
+        assert.ok(guard({name,arguments:args}))
+      }
+    }
+    for (const name of names.slice(2)) assert.ok(guard({name,arguments:{file_path:'photo.png'}}),name)
+    done(index)
+    await pending
+  }
+})
+
+test('dynamic fallback uses only shared DSH-authorized backups, isolated per model, once per normalized task', async t => {
+  const {service, job, registry, calls, parent, settings, events, done} = await selectionFixture(t)
+  const last = {provider:'q',model:'last'}
+  settings.routes = [pro,parentRoute,last]
+  registry.models.main.fallback = () => [{provider:'unknown',model:'hidden'},parentRoute,last]
+  const task = job(other)
+  service.mount(parent,task)
+  const pending = service.delegate(task,parent,[{...general,task:'  café   test',...pro},{...general,task:'cafe\u0301\ntest'}])
+  await nextTick()
+  assert.equal(calls.length,1)
+  const call = calls[0]
+  await failModel(events,call,{status:503},{action:{kind:'retry'}})
+  assert.deepEqual(call.selected,[])
+  await failModel(events,call,{status:503})
+  assert.deepEqual(call.selected,[parentRoute])
+  await failModel(events,call,{code:'AUTH'})
+  assert.deepEqual(call.selected,[parentRoute,last])
+  done(0)
+  const results = await pending
+  assert.deepEqual(results[0],results[1])
+  assert.equal(results[0].status,'completed')
+  assert.equal(calls.length,1)
+  const redelivery = job(other)
+  redelivery.messageId = task.messageId
+  service.mount(parent,redelivery)
+  const repeat = service.delegate(redelivery,parent,[{...general,task:'café test'}])
+  await nextTick()
+  assert.equal(calls.length,1)
+  assert.deepEqual(await repeat,[results[0]])
+})
+
+test('generic failover rechecks live authorization, respects rate limits, cancellation and no implicit backups', async t => {
+  for (const mode of ['revoked','disabled','limited','empty','cancel','broken','native']) {
+    const {service,job,registry,calls,parent,settings,events} = await selectionFixture(t)
+    settings.default = pro
+    settings.routes = mode === 'native' ? undefined : [pro,parentRoute]
+    registry.models.main.fallback = () => mode === 'empty' ? [] : [parentRoute]
+    const task = job(other)
+    service.mount(parent,task)
+    const pending = service.delegate(task,parent,[general])
+    await nextTick()
+    await failModel(events,calls[0],mode==='limited'?{status:429}:{code:'SERVER'},{beforeIdle() {
+      if (mode === 'revoked') settings.routes = [pro]
+      if (mode === 'cancel') service.cancel(task)
+      if (mode === 'disabled') settings.routes = []
+      if (mode === 'broken') settings.allowedRoutes = () => { throw new Error('invalid') }
+    }})
+    assert.equal(calls[0].followups.length,mode==='native'?1:0,mode)
+    calls[0].done.resolve({stopReason:'error'})
+    await nextTick()
+    assert.equal(calls.length,1)
+    assert.notEqual((await pending)[0].status,'completed')
+  }
+})
+
+test('dynamic route preflight skips unauthorized backups and rechecks after resolution', async t => {
+  for (const revoke of [false,true]) {
+    const {service,job,registry,calls,parent,settings,llm,done} = await selectionFixture(t)
+    settings.routes=[pro,parentRoute]
+    registry.models.main.fallback = () => [{provider:'u',model:'unauthorized'},parentRoute]
+    const checked=[]
+    llm.resolveCallConfig = async r => {
+      checked.push(r.model)
+      if(r.model==='pro') throw {code:'HTTP_503'}
+      if(revoke) settings.routes = [pro]
+    }
+    const task=job(other)
+    service.mount(parent,task)
+    const pending=service.delegate(task,parent,[{...general,...pro}])
+    await nextTick()
+    assert.deepEqual(checked,['pro','m'])
+    assert.equal(calls.length,revoke?0:1)
+    if(!revoke) done(0)
+    assert.equal((await pending)[0].status,revoke?'blocked':'completed')
+  }
+})
+
+test('a failed configured expert cannot be replaced by a generic task', async t => {
+  const {service,job,parent,calls} = await selectionFixture(t)
+  const task = job()
+  service.mount(parent,task)
+  const work = service.delegate(task,parent,[{id:'audit',task:'分析'}])
+  await nextTick()
+  calls[0].done.resolve({stopReason:'error'})
+  assert.equal((await work)[0].status,'blocked')
+  const next = service.delegate(task,parent,[general])
+  await nextTick()
+  assert.equal(calls.length,1)
+  assert.equal((await next)[0].status,'blocked')
+})
+
+
+test('IM fallback notice precedes completion and records only observed model metadata in the same child', async t => {
+  const {service,job,registry,calls,parent,settings,events,done,hub} = await selectionFixture(t)
+  const task = job(other)
+  service.mount(parent,task)
+  const notices = []
+  hub.channels.get('lark').notifyExpertRoute = async (target,text) => {
+    assert.equal(target, task)
+    notices.push(text)
+    throw new Error('simulated delivery failure')
+  }
+  settings.routes = [pro,parentRoute]
+  registry.models.main.fallback = () => [parentRoute]
+  const pending = service.delegate(task,parent,[{...general,...pro,reasoning_effort:'max'}])
+  await nextTick()
+  const call = calls[0]
+  await failModel(events,call,{code:'SERVER',message:'PRIVATE_error'})
+  assert.equal(notices.length,1)
+  assert.match(notices[0],/通用.*1.*已切换至 m/)
+  const success = {agent:call.child,config:{...parentRoute,apiKey:'PRIVATE_key'},reason:{kind:'completed'}}
+  for(let i=0;i<2;i++) await events['agent/request-finish'](success,()=>{})
+  const record = hub.store.getTask(task.id).experts['@general#1']
+  assert.equal(record.status,'running')
+  assert.deepEqual(record.routeHistory.map(r=>[r.provider,r.model,r.reasoningEffort,r.fallback,r.reason]),
+    [['p','pro','max',false,undefined],['p','m','high',true,'transient']])
+  assert.doesNotMatch(JSON.stringify(record),/PRIVATE/)
+  done(0)
+  assert.equal((await pending)[0].status,'completed')
+  assert.equal(notices.length,1)
+  assert.deepEqual(task.experts['@general#1'].routeHistory,record.routeHistory)
+})
+
+test('preflight fallback announces only an accepted backup, without inventing a failed model request',async t=>{
+  const {service,job,registry,calls,parent,settings,events,done,hub} = await selectionFixture(t)
+  const task=job(other), notices=[]
+  service.mount(parent,task)
+  hub.channels.get('lark').notifyExpertRoute = async (_,text) => notices.push(text)
+  registry.models.routes.fail(pro,{code:'SERVER'})
+  settings.routes = [pro,parentRoute]
+  registry.models.main.fallback = () => [parentRoute]
+  const pending=service.delegate(task,parent,[{...general,...pro}])
+  await nextTick()
+  assert.equal(notices.length,1)
+  await events['agent/request-finish']({agent:calls[0].child,config:parentRoute,reason:{kind:'completed'}},()=>{})
+  done(0)
+  await pending
+  assert.deepEqual(task.experts['@general#1'].routeHistory.map(r=>r.model),['m'])
+})
+
+test('an unauthorized specialist cannot be replaced with @general, even in the same batch', async t => {
+  const {service,job,parent,calls} = await selectionFixture(t)
+  const invalid = {id:'unknown',task:general.task}
+  for (const batch of [[invalid],[general,invalid],[invalid,general]]) {
+    const task = job(other)
+    service.mount(parent,task)
+    const attempted = service.delegate(task,parent,batch)
+    await nextTick()
+    assert.equal(calls.length,0)
+    assert.ok((await attempted).every(r => r.status === 'blocked'))
+    const retry = service.delegate(task,parent,[general])
+    await nextTick()
+    assert.equal(calls.length,0)
+    assert.equal((await retry)[0].status,'blocked')
+  }
+})
+
+test('a missing parent model never promotes a backup into an unrestricted dynamic primary',async t=>{
+  const {service,job,parent,calls,registry} = await selectionFixture(t)
+  parent.model.current = () => undefined
+  registry.models.main.fallback = () => [{provider:'other',model:'forbidden'}]
+  const task=job(other)
+  service.mount(parent,task)
+  const work=service.delegate(task,parent,[general])
+  await nextTick()
+  assert.equal(calls.length,0)
+  assert.equal((await work)[0].status,'blocked')
+})
+
+test('revocation during a failed preflight stops backup selection without opening a model circuit',async t=>{
+  const {service,job,registry,calls,parent,settings,llm} = await selectionFixture(t)
+  settings.routes=[pro,parentRoute]
+  registry.models.main.fallback=()=>[parentRoute]
+  llm.resolveCallConfig=async route=>{
+    if (route.model!=='pro') return
+    settings.routes=[parentRoute]
+    throw {code:'SERVER'}
+  }
+  const task=job(other)
+  service.mount(parent,task)
+  const work=service.delegate(task,parent,[{...general,...pro}])
+  await nextTick()
+  assert.equal(calls.length,0)
+  assert.equal(registry.models.routes.blocks.size,0)
+  assert.equal((await work)[0].status,'blocked')
 })

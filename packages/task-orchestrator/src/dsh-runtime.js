@@ -66,6 +66,13 @@ function recordedPreset(ctx, session) {
   try { return ctx.get?.('agentPresets')?.presetForSession?.(session) ?? undefined } catch { return undefined }
 }
 
+// Only describe the live session's sandbox. DSH still enforces each call
+// independently, even if its policy is unavailable while rendering the prompt.
+function sessionPermissionMode(ctx, session) {
+  if (!session) return
+  try { return ctx.get?.('sandboxPolicy')?.resolve({ session }).mode } catch { return undefined }
+}
+
 async function resolveDefaultPreset(ctx) {
   try { return (await ctx.get?.('agentPresets')?.resolve())?.id } catch { return undefined }
 }
@@ -110,7 +117,7 @@ export class DshAgentRuntime {
     }))
     this.disposers.push(ctx.on('agent/turn-stopping', async ({agent, signal}) => {
       const turn = this.active.get(agent.id)
-      if (!turn || turn.waiting || !this.experts) return
+      if (!turn || turn.waiting || turn.correction || !this.experts) return
       const note = await this.experts.finishRequests(agent, signal)
       if (!note || signal.aborted || this.active.get(agent.id) !== turn) return
       // The provisional answer predates the required expert receipts. Keep
@@ -129,7 +136,8 @@ export class DshAgentRuntime {
   }
 
   backgroundOptions(channelId, conversation) {
-    return { selection: this.models?.current(channelId, this.identity(channelId,conversation)), profile: this.profile }
+    const selection = this.models?.current(channelId, this.identity(channelId, conversation), conversation)
+    return { selection, profile: this.profile }
   }
 
   backgroundFor(channelId) {
@@ -153,7 +161,7 @@ export class DshAgentRuntime {
 
   async ensureSession({ workspace, sessionId = '', fresh = false, conversation, selection, template } = {}) {
     const id = !fresh && sessionId ? sessionId : randomUUID()
-    if (template) this.templates.set(id, { template, text: template.render(id) })
+    if (template) this.templates.set(id, { template })
     if (conversation) this.bindings.set(id, { ...conversation, workspace })
     let handle = this.handles.get(id)
     if (!handle) {
@@ -236,13 +244,16 @@ export class DshAgentRuntime {
   }
 
   async start({ workspace, sessionId = '', text, fresh = false, conversation, template, task }) {
-    const channel = conversation?.channelId
-    const primary = this.backgroundOptions(channel,conversation).selection
-    const backups = this.models?.main?.fallback(channel) || []
-    const routes = candidates(primary,backups)
-    const router = this.models?.routes
-    const choice = router && routes.length ? await router.pick(routes) : { selection:primary, index:0 }
     const stopped = error => ({ sessionId, result:Promise.resolve({ok:false,noReplay:true,error}) })
+    let options
+    try {
+      options = this.workerOptions(conversation?.channelId, conversation)
+    } catch {
+      return stopped('无法读取当前会话的模型设置，请联系机器人管理员。')
+    }
+    const { selection:primary, backups, router } = options
+    const routes = candidates(primary,backups)
+    const choice = router && routes.length ? await router.pick(routes) : { selection:primary, index:0 }
     if (task?.status === 'canceled') return stopped('任务已取消')
     if (!choice) return stopped('主模型和备用模型均不可用')
     const { selection } = choice
@@ -261,11 +272,15 @@ export class DshAgentRuntime {
     if (this.experts && task._expert) this.experts.mount(this.handles.get(task.sessionId).agent, task)
   }
 
-  async _followup(sessionId, text, selection, plan) {
+  async _followup(sessionId, text, selection, plan, correction = false) {
     const agent = this.handles.get(sessionId)?.agent
     if (!agent) throw new Error(`agent session is not live: ${sessionId}`)
     const { promise: result, resolve } = Promise.withResolvers()
-    const turn = { resolve, texts: [], waiting: true, selection, plan }
+    const turn = { resolve, texts: [], waiting: true, selection, plan, correction }
+    let unmask, unguard
+    const restoreTools = () => {
+      try { unmask?.() } finally { unguard?.() }
+    }
     if (plan) this.routing.set(sessionId, plan)
     this.active.set(sessionId, turn)
     try {
@@ -277,25 +292,32 @@ export class DshAgentRuntime {
           this.active.delete(sessionId)
           resolve({ok:false,noReplay:true,error:'任务已取消'})
         } else {
+          // Snapshot the prompt and effective file permissions once per turn.
+          const entry = this.templates.get(sessionId)
+          if (entry) entry.text = entry.template.render(sessionId, new Date(), sessionPermissionMode(this.ctx, agent.session))
           turn.waiting = false
           if (selection) agent.model.select(selection)
+          if (correction) {
+            // restrict only hides inherited tools. The guard also blocks tools
+            // registered on this Agent, including delegate and later additions.
+            const tools = agent.ctx.tools
+            unguard = tools.guard(() => '本轮只纠正回复格式，不能重新执行任务。')
+            unmask = tools.restrict({ allow: [] })
+          }
           agent.followup(userMessage(text))
         }
       }
     } catch (error) {
       if (this.active.get(sessionId) === turn) this.active.delete(sessionId)
       if (plan) this.routing.delete(sessionId)
+      restoreTools()
       throw error
     }
-    const followup = next => {
-      // Render once per turn, so tool calls within it see a stable system prompt.
-      const entry = this.templates.get(sessionId)
-      if (entry) entry.text = entry.template.render(sessionId)
-      return this._followup(sessionId, next, plan?.choice.selection, plan)
-    }
-    const finished = plan ? result.then(value => this._settleRoute(sessionId,turn,value)).finally(() => {
+    const followup = (next, options) => this._followup(sessionId, next, plan?.choice.selection, plan, options?.correction)
+    const completed = correction ? result.finally(restoreTools) : result
+    const finished = plan ? completed.then(value => this._settleRoute(sessionId,turn,value)).finally(() => {
       if (this.routing.get(sessionId) === plan) this.routing.delete(sessionId)
-    }) : result
+    }) : completed
     return { sessionId, result:finished, followup, cancel: () => this.cancel(sessionId) }
   }
 
@@ -323,7 +345,7 @@ export class DshAgentRuntime {
     if (plan.cancelled || plan.task?.status === 'canceled') return stopped
     plan.choice = choice
     if (plan.task) plan.task._modelPlan.choice = choice
-    const retry = await this._followup(id,continuation,choice.selection,plan)
+    const retry = await this._followup(id,continuation,choice.selection,plan,turn.correction)
     return retry.result
   }
 

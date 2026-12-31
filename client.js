@@ -137,14 +137,26 @@ window.__ModuleLoader__.load({
     .im-body .main-form .controls small{flex:1}
     .im-body .main-kind{display:grid;grid-template-columns:minmax(150px,1fr) minmax(0,3fr);align-items:center;gap:18px;margin:22px 0}
     .im-body .main-kind small{display:block;font-weight:400;margin-top:5px;line-height:1.55}
+    .im-body .main-target{grid-template-columns:minmax(150px,1fr) minmax(0,2.5fr) auto;overflow-wrap:anywhere}
+    .im-body .main-target .plain{color:var(--ib-blue);padding:7px 0}
+    .im-body .main-form .target-box,.im-body .main-form fieldset>.actions{margin:14px 0}
+    .im-body .main-form .candidates button{width:100%;text-align:left;justify-content:space-between;overflow-wrap:anywhere}
+    .im-body .main-form .candidates small{margin-top:2px}
     .im-body .main-kind .expert-pair,.im-body .backup .expert-pair{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:12px}
     .im-body :is(.main-kind,.backup) .field{margin:0}
     .im-body .backups{margin:15px 0}
     .im-body .backup{padding:12px 16px 16px;background:var(--ib-bg);border-radius:12px;margin:10px 0}
     .im-body .backup .title{margin-bottom:6px}
     .im-body .backup strong{cursor:grab;font-size:13px}
-    @container(max-width:700px){.im-body .main-kind{grid-template-columns:1fr;gap:10px}}
-    @container(max-width:500px){.im-body .main-kind .expert-pair,.im-body .backup .expert-pair{grid-template-columns:minmax(0,1fr)}}
+    @container(max-width:700px){
+      .im-body .main-kind{grid-template-columns:minmax(0,1fr);gap:10px}
+      .im-body .main-target{grid-template-columns:minmax(0,1fr) auto}
+      .im-body .main-target .expert-pair{grid-column:1/-1;grid-row:2}
+    }
+    @container(max-width:500px){
+      .im-body .main-kind .expert-pair,.im-body .backup .expert-pair{grid-template-columns:minmax(0,1fr)}
+      .im-body .main-form .target-box .row{flex-wrap:wrap;justify-content:flex-end}
+    }
     .im-body .expert-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
     .im-body .choices{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 14px}
     .im-body .choice{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;overflow-wrap:anywhere}
@@ -461,7 +473,7 @@ window.__ModuleLoader__.load({
       if (inherit && mixedMain(data)) return '跟随主模型 · '+expert.reasoningEffort
       const main = data.primary.owner
       const model = data.models.find(m=>m.key===(inherit?main.model:expert.model))
-      if (!expert.reasoningEffort && mixedMain(data) && model && Object.values(data.primary).some(r=>r.model===expert.model)) {
+      if (!expert.reasoningEffort && mixedMain(data) && model && mainModels(data).some(r=>r.model===expert.model)) {
         return model.name+' · 按会话或模型默认强度'
       }
       const effort = expert.reasoningEffort || ((inherit||(!mixedMain(data)&&expert.model===main.model)) && main.reasoningEffort) || model?.defaultEffort
@@ -589,16 +601,17 @@ window.__ModuleLoader__.load({
 
     const identityNames = {owner:'Owner 私聊',other:'其他用户私聊',group:'群聊'}
     const modelName = (models,m) => models.some(n=>n!==m&&n.name===m.name)&&m.source ? m.name+' · '+m.source : m.name
-    const mixedMain = data => new Set(Object.values(data.primary).map(r=>JSON.stringify(r))).size>1
+    const mainModels = data => [...Object.values(data.primary), ...data.targetModels]
+    const mixedMain = data => new Set(mainModels(data).map(r=>JSON.stringify(r))).size>1
 
-    function RouteFields({data,row,update,prefix='',inheritLabel,exclude=[],expert=false}) {
+    function RouteFields({data,row,update,prefix='',inheritLabel,placeholder='请选择模型',autoFocus=false,exclude=[],expert=false}) {
       const {models,currentModel,currentEffort} = data
       const inherited = row.model==='inherit'
       const mixed = expert && mixedMain(data)
       const main = expert ? data.primary.owner : {model:currentModel,reasoningEffort:currentEffort}
       const options = key => {
         if(key==='inherit' && mixed){
-          const available = Object.values(data.primary).flatMap(r=>models.find(m=>m.key===r.model)?.efforts||[])
+          const available = mainModels(data).flatMap(r=>models.find(m=>m.key===r.model)?.efforts||[])
           return [...new Map(available.map(e=>[e.id,e])).values()]
         }
         return models.find(m=>m.key===(key==='inherit'?main.model:key))?.efforts || []
@@ -606,17 +619,18 @@ window.__ModuleLoader__.load({
       const selected = models.find(m=>m.key===(inherited?main.model:row.model))
       const efforts = options(row.model)
       const unavailable = row.reasoningEffort && !efforts.some(e=>e.id===row.reasoningEffort)
-      const partialMatch = mixed && !inherited && Object.values(data.primary).some(r=>r.model===row.model)
+      const partialMatch = mixed && !inherited && mainModels(data).some(r=>r.model===row.model)
       const sameAsMain = expert && !mixed && row.model===main.model
       const active = (inherited || sameAsMain) && main.reasoningEffort || selected?.defaultEffort
       const defaultName = inherited && mixed ? '' : efforts.find(e=>e.id===active)?.name || active
       const change = model => update({model,reasoningEffort:options(model).some(e=>e.id===row.reasoningEffort)?row.reasoningEffort:''})
       return h('div',{className:'expert-pair'},
         h('label',{className:'field'},'模型',
-          h('select',{name:prefix+'model',value:row.model,required:true,onChange:e=>change(e.target.value)},
+          h('select',{name:prefix+'model',value:row.model,required:true,autoFocus,
+            onChange:e=>change(e.target.value)},
             inheritLabel ? h('option',{value:'inherit'},expert && !row.reasoningEffort ? '按 DSH 子智能体设置'
               : inheritLabel+(!mixed&&main.model?' · '+(models.find(m=>m.key===main.model)?.name||'暂不可用'):''))
-              : h('option',{value:'',disabled:true},'请选择备用模型'),
+              : h('option',{value:'',disabled:true},placeholder),
             !inherited && row.model && !selected && h('option',{value:row.model,disabled:true},(row.modelName||'原模型')+'（不可用）'),
             models.map(m=>h('option',{value:m.key,key:m.key,disabled:exclude.includes(m.key)},modelName(models,m))))),
         h('label',{className:'field'},'思考强度',
@@ -648,12 +662,77 @@ window.__ModuleLoader__.load({
               button('上移',()=>move(index,index-1),{className:'plain',disabled:!index}),
               button('下移',()=>move(index,index+1),{className:'plain',disabled:index===rows.length-1}),
               button('移除',()=>change(rows.filter((_,i)=>i!==index)),{className:'plain'}))),
-          h(RouteFields,{data,row,prefix:'backup-'+index+'-',
+          h(RouteFields,{data,row,prefix:'backup-'+index+'-',placeholder:'请选择备用模型',
             exclude:rows.filter((_,i)=>i!==index).map(r=>r.model),
             update:next=>change(rows.map((r,i)=>i===index?next:r))}))),
         button('添加备用模型',()=>change([...rows,{model:'',reasoningEffort:''}]),{
           disabled:rows.some(r=>!r.model)||!data.models.some(m=>!rows.some(r=>r.model===m.key))}),
         h('p',{className:'muted notice'},'按顺序尝试，自动跳过与首选重复的模型。切换提供商后，原会话上下文也会发送给备用模型。'))
+    }
+
+    const routeKinds = ['users','groups']
+    function mainChanges(data,draft) {
+      const fields = [...Object.keys(identityNames),'fallback']
+      const changes = Object.fromEntries(fields.filter(k=>JSON.stringify(draft[k])!==JSON.stringify(data[k])).map(k=>[k,draft[k]]))
+      for(const kind of routeKinds) {
+        const before = data[kind], after = draft[kind]
+        const ids = unique([...Object.keys(before),...Object.keys(after)]).filter(id=>
+          before[id]?.model!==after[id]?.model || before[id]?.reasoningEffort!==after[id]?.reasoningEffort)
+        if(ids.length) changes[kind]=Object.fromEntries(ids.map(id=>[id,after[id]??null]))
+      }
+      return changes
+    }
+
+    function RoutePicker({channel,kind,targets,rows,add,cancel}) {
+      const [query,search] = useState('')
+      const label = kind==='users'?'用户':'群'
+      const id = query.trim()
+      const available = targets.filter(t=>t.kind===kind && matches(t,query))
+      const duplicate = Object.hasOwn(rows,id)
+      const prefix = channel==='lark' ? (kind==='users'?'ou_':'oc_') : ''
+      const valid = id && id.length<=256 && !/[\s\p{Cc}\p{Cf}]/u.test(id) && !(id in Object.prototype) && id!=='prototype' &&
+        (!prefix || id.startsWith(prefix) && /^[a-zA-Z0-9_-]{1,96}$/.test(id.slice(prefix.length)))
+      return h('div',{className:'target-box'},
+        h('div',{className:'title'},h('strong',null,'选择'+label),
+          button('取消添加',cancel,{className:'plain'})),
+        h('div',{className:'row'},
+          h('input',{type:'search',name:'targetQuery',autoFocus:true,value:query,
+            'aria-label':'搜索'+label+'名称或输入 ID',placeholder:'搜索名称或输入'+label+' ID'+(prefix?'（'+prefix+'…）':''),
+            onChange:e=>search(e.target.value),onKeyDown:e=>{if(e.key==='Enter')e.preventDefault()}}),
+          button('按'+label+' ID 添加',()=>add(id),{disabled:!valid||duplicate||available.some(t=>t.name===id&&t.id!==id)})),
+        available.length ? h('div',{className:'candidates'},available.map(t=>{
+          const exists=Object.hasOwn(rows,t.id)
+          return button(h(React.Fragment,null,h('span',null,t.name||t.id,t.name&&t.name!==t.id&&h('small',null,t.id)),
+            exists&&'已指定'),()=>add(t.id),{key:t.id,className:'plain',disabled:exists})
+        })) : h('small',null,duplicate?'已指定模型，可直接在列表中修改。':
+          id&&!valid?'请检查'+label+' ID'+(prefix?'，应以 '+prefix+' 开头':'')+'。':'未找到匹配项，可输入完整的'+label+' ID。'))
+    }
+
+    function MainTargets({channel,data,draft,update,picking,pick}) {
+      const names = new Map(data.targets.map(t=>[t.kind+':'+t.id,t.name]))
+      function change(kind,id,row) {
+        const next = {...draft[kind]}
+        if(row) next[id]=row
+        else delete next[id]
+        update({[kind]:next})
+      }
+      return h(React.Fragment,null,
+        h('h2',null,'按用户或群指定模型'),
+        data.configured===false ? h('p',{className:'muted'},'请先配置机器人并绑定账号，再为用户或群指定模型。') :
+        h(React.Fragment,null,
+          h('p',{className:'muted'},'用户设置仅用于私聊（含 Owner），群设置适用于群内所有人。单独指定的模型优先于上方设置，共用下方备用列表。'),
+          data.targetError && h('p',{className:'error',role:'alert'},data.targetError),
+          routeKinds.map(kind=>Object.entries(draft[kind]).map(([id,row])=>{
+            const target={kind,id,name:names.get(kind+':'+id)}
+            return h('div',{className:'main-kind main-target',key:kind+':'+id},
+              h('strong',null,targetTitle(target),target.name&&target.name!==id&&h('small',null,id)),
+              h(RouteFields,{data,row,prefix:kind+'-'+id+'-',autoFocus:!row.model,update:next=>change(kind,id,next)}),
+              button('恢复默认',()=>change(kind,id,null),{className:'plain','aria-label':'恢复'+targetLabels[kind]+' '+id+' 默认模型'}))
+          })),
+          picking ? h(RoutePicker,{channel,kind:picking,targets:data.targets,rows:draft[picking],
+            cancel:()=>pick(null),add:id=>{change(picking,id,{model:'',reasoningEffort:''});pick(null)}}) :
+          h('div',{className:'actions'},
+            button('添加用户',()=>pick('users')),button('添加群聊',()=>pick('groups')))))
     }
 
     function MainPage({channel:[id,title],back}) {
@@ -662,24 +741,26 @@ window.__ModuleLoader__.load({
       const [error,fail] = useState('')
       const [busy,wait] = useState(false)
       const [saved,success] = useState(false)
+      const [picking,pick] = useState(null)
       const url = 'main-agent?channel='+encodeURIComponent(id)
-      const fields = [...Object.keys(identityNames),'fallback']
-      const changes = draft ? Object.fromEntries(fields.filter(k=>JSON.stringify(draft[k])!==JSON.stringify(data[k])).map(k=>[k,draft[k]])) : {}
+      const changes = draft ? mainChanges(data,draft) : {}
       const changed = !!Object.keys(changes).length
-      const leave = () => !changed || window.confirm('放弃尚未保存的主 Agent 设置？')
+      const incomplete = draft && routeKinds.some(kind=>Object.values(draft[kind]).some(row=>!row.model))
+      const canSave = changed && !busy && !picking && !incomplete
+      const leave = () => (!changed && !picking) || window.confirm('放弃尚未保存的主 Agent 设置？')
       function update(patch) { set(old=>({...old,...patch}));success(false) }
       async function refresh() {
         wait(true);fail('');success(false)
         try {
           const result=await api(url)
-          load(result);set(result)
+          load(result);set(result);pick(null)
         } catch(e) {fail(e.message)}
         finally {wait(false)}
       }
       useEffect(()=>{refresh()},[id])
       async function submit(event) {
         event.preventDefault()
-        if(!changed||busy)return
+        if(!canSave)return
         wait(true);fail('')
         try {
           const {version}=await api(url,{version:data.version,...changes})
@@ -699,14 +780,16 @@ window.__ModuleLoader__.load({
             Object.entries(identityNames).map(([key,label])=>h('div',{className:'main-kind',key},
               h('strong',null,label,key==='group'&&h('small',null,'含免 @ 群及 Owner 在群里的消息')),
               h(RouteFields,{data,row:draft[key],prefix:key+'-',inheritLabel:'跟随机器人',update:row=>update({[key]:row})}))),
+            h(MainTargets,{channel:id,data,draft,update,picking,pick}),
             h('h2',null,'备用模型'),
-            h('p',{className:'muted'},'三类会话和选择继承的专家共用此列表。留空就不自动切换。'),
+            h('p',{className:'muted'},'三类会话和选择继承的专家共用此列表。通用委派只用其中获 DSH 授权的模型。留空就不自动切换。'),
             h(BackupList,{data,rows:draft.fallback,change:fallback=>update({fallback})})),
           h('div',{className:'controls'},
             error ? h('p',{className:'error',role:'alert'},error) :
-              h('small',{role:'status'},saved?'已保存，从下一条消息开始生效。':'当前任务不受更改影响。'),
+              h('small',{role:'status'},picking?'请选择对象或取消添加。':incomplete?'请为新增的用户或群选择模型。':
+                saved?'已保存，从下一条消息开始生效。':'当前任务不受更改影响。'),
             button('取消',()=>{if(leave())back()},{disabled:busy}),
-            h('button',{type:'submit',className:'primary',disabled:busy||!changed},busy?'处理中…':'保存'))))
+            h('button',{type:'submit',className:'primary',disabled:!canSave},busy?'处理中…':'保存'))))
     }
 
     function ExpertModels({data,draft,update}) {

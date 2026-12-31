@@ -183,7 +183,7 @@ test('a worker cannot run without a task-specific system prompt', async t => {
   assert.equal(fs.existsSync(path.join(home, 'calls')), false)
 })
 
-test('the worker plugin injects the prompt once on the main agent only', t => {
+test('only the worker root receives the IM prompt and a ban on native delegation', t => {
   const { home } = fixture(t)
   const file = path.join(home, 'prompt.md')
   fs.writeFileSync(file, 'rules {{literal}}')
@@ -192,10 +192,13 @@ test('the worker plugin injects the prompt once on the main agent only', t => {
     assert.equal(event, 'agent/created')
     created = listener
   } }, { file })
-  const sections = []
+  const sections = [], masks = [], guards = []
   const emit = origin => created({ agent: {
     session: { header: { origin } },
-    ctx: { get(name) {
+    ctx: { tools: {
+      restrict(rule) { masks.push([origin, rule]) },
+      guard(fn) { guards.push(fn) },
+    }, get(name) {
       assert.equal(name, 'systemPrompt')
       return { section: section => sections.push([origin, section.text, section.interpolate]) }
     } },
@@ -204,6 +207,14 @@ test('the worker plugin injects the prompt once on the main agent only', t => {
   emit('main')
   emit('main')
   assert.deepEqual(sections, [['main', 'rules {{literal}}', false]])
+  assert.equal(masks.length, 1)
+  assert.equal(masks[0][0], 'main')
+  assert.equal(guards.length, 1)
+  for (const name of ['subagent', 'subagent_fork', 'send_message', 'workflow', 'list_subagent_models', 'spawn_agent']) {
+    assert.ok(masks[0][1].deny.includes(name), name)
+    assert.ok(guards[0]({ name }), name)
+  }
+  assert.equal(guards[0]({ name: 'read' }), undefined)
 })
 
 test('another host waits for startup and can recover after a crash or timeout', { timeout: 6000 }, async t => {
@@ -306,7 +317,7 @@ test('DSH 0.4 headless patch reports only root terminal request failures via pri
   const events={},reports=[]
   t.mock.method(fs,'writeSync',(fd,bytes)=>{assert.equal(fd,4);reports.push(JSON.parse(bytes))})
   process.env.DSH_IM_ROUTE_FD='4'
-  const agent={id:'root',session:{header:{}},model:{select(){}},ctx:{get:()=>({section(){}})}}
+  const agent={id:'root',session:{header:{}},model:{select(){}},ctx:{tools:{restrict(){},guard(){}},get:()=>({section(){}})}}
   installPrompt({on:(name,fn)=>{events[name]=fn}},{file:import.meta.filename,selection:{provider:'p'}})
   events['agent/created']({agent})
   const info={agent,step:1,config:{provider:'p'},reason:{kind:'error',failure:{code:'SERVER'}}}

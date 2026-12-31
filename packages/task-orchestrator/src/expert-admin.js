@@ -1,4 +1,5 @@
 import { ExpertConflict, readTools } from './experts.js'
+import { boundRegistry as bound } from './admin.js'
 import { describeModel, modelKey, publicModel } from './model-routes.js'
 import { readSkill, validId } from './expert-files.js'
 
@@ -12,14 +13,6 @@ const actions = {
 
 function requireValue(condition, message, status = 400) {
   if (!condition) throw Object.assign(new Error(message), { status })
-}
-
-function bound(hub, id) {
-  const item = hub.channels.get(id)
-  const c = item?.channel
-  if (!item?.registry || !c || c.id !== id) return
-  const key = { lark:c.profile, qq:c.appId, wecom:c.corpId && c.agentId, dingtalk:c.clientId }[id]
-  if (key) return item.registry
 }
 
 function summary(hub) {
@@ -71,8 +64,7 @@ async function readAdmin(hub, registry, params) {
   const target = params.has('thread') ? resolveTarget(hub,channel,params.get('thread')) : undefined
   return {
     configured:true, version, experts:Object.entries(entries).map(([id,role]) => describe(id,role)),
-    primary:Object.fromEntries(['owner','other','group'].map(kind=>[kind,
-      describeModel(registry.models.current(channel.id,kind) ?? web)])),
+    ...registry.mainModels(web),
     fallback:registry.models.main.fallback(channel.id).map(describeModel),
     models, modelError,
     targets:hub.history.expertTargets(channel), target,

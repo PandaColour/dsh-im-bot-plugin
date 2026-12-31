@@ -48,6 +48,9 @@ view chat history, manage experts and grants, and change model settings.
 
 IM follows the current Web model and reasoning effort by default. Overrides
 can apply to all IM chats, one channel, or one chat type on that channel.
+In **主 Agent** or an Owner private chat, you can also set a model for
+one private user or group. These settings take priority over chat type.
+Group messages always use the group selection, even when sent by an Owner.
 Provider credentials stay in DSH. For delegated work, the main Agent can use
 a matching authorized expert or an on-demand general subagent.
 

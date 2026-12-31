@@ -1,13 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { digest, modelKey, parseBackups, parseRoute } from './model-routes.js'
+import { describeModel, digest, modelKey, parseBackups, parseRoute } from './model-routes.js'
 import { readFile, readSkill, commitExpertFiles, validId } from './expert-files.js'
+import { nativeDelegation } from './native-delegation.js'
 import { parse, stringify } from 'yaml'
 
 export const readTools = ['read', 'read_image', 'glob', 'grep']
 export const fileTools = [...readTools, 'write', 'edit', 'str_replace_editor', 'apply_patch']
-export const nativeDelegation = ['subagent', 'subagent_fork', 'list_subagent_models', 'list_agents',
-  'send_message', 'wait_agent', 'close_agent', 'resume_agent', 'interrupt_agent', 'spawn_agent', 'workflow']
 const reserved = /^(?:lark_context_|lark_recent_|main_agent_|branch_|expert_|subagent|spawn|fork|schedule|terminal|agent_|delegate|run_code|bash|pwsh|shell|skill|session_|cua_|plugin_|cordis_|job_|workflow)/i
 const object = value => !!value && Object.getPrototypeOf(value) === Object.prototype
 const string = (v, max = 256) => typeof v === 'string' && !!v.trim() && v.length <= max
@@ -147,7 +146,7 @@ export class ExpertRegistry {
 
   async #update(args, verify) {
     verify()
-    if (args.action === 'main') return this.models.main.read(this.channel.id)
+    if (args.action === 'main') return this.models.main.read(this.channel.id, verify)
     if (args.action === 'save_main') {
       const { action, ...changes } = args
       return this.models.main.save(this.channel.id, changes, verify)
@@ -200,6 +199,23 @@ export class ExpertRegistry {
     return { ok: true, id, action, enabled: entries[id] && entries[id].enabled !== false, version: this.snapshot().version }
   }
 
+  // A fixed effort can be used with any inherited main model. The expert
+  // editor needs the distinct choices, never the IDs of their recipients.
+  mainModels(web) {
+    const id=this.channel.id
+    const primary=Object.fromEntries(['owner','other','group'].map(kind=>
+      [kind,describeModel(this.models.current(id,kind) ?? web)]))
+    const distinct=new Map()
+    for (const section of ['users','groups']) {
+      for (const route of Object.values(this.models.main.targets(id,section))) {
+        if (!route?.provider || !route.model) continue
+        const choice=describeModel(route)
+        distinct.set(JSON.stringify(choice),choice)
+      }
+    }
+    return {primary,targetModels:[...distinct.values()]}
+  }
+
   async #applyModel(spec, args) {
     if (args.model === undefined && args.reasoningEffort === undefined) return
     const old = spec.model ?? 'inherit'
@@ -211,10 +227,9 @@ export class ExpertRegistry {
       spec.model = 'inherit'
       if (!effort) return
       const { models, web } = await this.models.catalog()
-      const available = ['owner','other','group'].some(kind => {
-        const main = this.models.current(this.channel.id,kind) ?? web
-        return main && models.find(m => modelKey(m) === modelKey(main))?.efforts?.some(e => e.id === effort)
-      })
+      const {primary,targetModels}=this.mainModels(web)
+      const available = [...Object.values(primary), ...targetModels].some(main =>
+        models.find(m => modelKey(m) === main.model)?.efforts?.some(e => e.id === effort))
       check(available, '当前主模型不支持此思考强度')
       spec.reasoningEffort = effort
       return

@@ -80,16 +80,19 @@ export class ChatHistory {
       : 'INSERT OR IGNORE INTO unquoted_chats (bot,chat) VALUES (?,?)').run(botKey(channel), chat)
   }
 
-  // Only names and stable IDs leave history. Current Owner membership overrides the historical label.
-  expertTargets(channel, thread = '') {
+  // Model selection treats each private peer individually, including Owners.
+  modelTargets(channel, thread = '') {
     if (!fs.existsSync(this.file)) return []
     const rows = this.db.prepare(`SELECT peer,kind,title,MAX(seq) AS latest FROM messages
       WHERE bot=? AND (?='' OR thread=?) AND peer<>''
       GROUP BY peer, kind='group' ORDER BY latest DESC`).all(botKey(channel), thread, thread)
-    return rows.flatMap(({peer,kind,title}) => {
-      if (kind === 'group') return [{kind:'groups', id:peer, name:title}]
-      if (channel.owners?.has(peer)) return thread ? [{kind:'owner', id:'', name:'所有 Owner'}] : []
-      return [{kind:'users', id:peer, name:title}]
+    return rows.map(({peer,kind,title}) => ({kind:kind==='group'?'groups':'users', id:peer, name:title}))
+  }
+
+  expertTargets(channel, thread = '') {
+    return this.modelTargets(channel, thread).flatMap(target => {
+      if (target.kind === 'groups' || !channel.owners?.has(target.id)) return [target]
+      return thread ? [{kind:'owner', id:'', name:'所有 Owner'}] : []
     })
   }
 

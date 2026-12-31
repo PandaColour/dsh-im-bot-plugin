@@ -41,3 +41,15 @@ export async function dshSelection(ctx, item, signal) {
   const route = ctx.get('subagentModelSelection')?.defaultRoute()
   if (route) return {route: {provider:route.provider, model:route.model, reasoningEffort:undefined}}
 }
+
+// A DSH default can be outside the explicit allowlist. It is not a grant
+// for a new fallback route. Disabled selection only allows the live parent.
+export function permitsBackup(ctx, parent, route) {
+  try {
+    const routes = ctx.get('subagentModelSelection')?.allowedRoutes()
+    if (routes === undefined) return sameModel(parent.model.current(), route)
+    return Array.isArray(routes) && routes.some(candidate => sameModel(candidate, route))
+  } catch {
+    return false
+  }
+}

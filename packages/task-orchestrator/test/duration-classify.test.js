@@ -102,6 +102,41 @@ function fixture(t) {
   return { store, channel, history, workspaces, conversation, workspace, doc, state, add }
 }
 
+test('duration reports and classification redact credentials without editing chat history', async t => {
+  const { store, channel, history, conversation, add, doc, state } = fixture(t)
+  conversation.metadata.conversationTitle = '测试组 口令=hiddenName'
+  history.record(channel, conversation, 'user', { text: '之前的需求 TOKEN=hiddenUser', messageId: 'a' })
+  history.record(channel, conversation, 'bot', { text: '上次 Bearer hiddenReply' })
+  const historySeq = history.record(channel, conversation, 'user', { text: '本次需求', messageId: 'm1' })
+  fs.writeFileSync(state, JSON.stringify({ conclusion: '上次结论 secret=hiddenConclusion' }))
+  const first = add(1, { historySeq, command: '采集 password=hiddenPass', category: '采集 密钥：hiddenType' })
+  add(2, { command: '', alias: '核查 api_key=hiddenAlias' })
+  for (let i = 3; i <= 10; i++) add(i)
+  let prompt
+  const stats = new DurationStats({
+    store, contextFor: task => history.beforeTask(channel, task),
+    classifier: async input => {
+      prompt = input.prompt
+      const categories = Object.fromEntries(batch(prompt).map(row => [row.job_id, '查询 token=hiddenResult']))
+      return { ok: true, text: JSON.stringify({ categories, conclusion: '建议提前执行 凭证=hiddenAdvice' }) }
+    },
+  })
+  stats.refresh(first)
+  assert.doesNotMatch(fs.readFileSync(doc, 'utf8'), /hidden/)
+  await stats.record(first)
+  assert.match(prompt, /上次结论/)
+  assert.match(prompt, /核查/)
+  assert.match(prompt, /采集.*之前的需求.*上次/)
+  assert.doesNotMatch(prompt, /hidden/)
+  assert.match(store.getTask('t1').category, /查询/)
+  assert.doesNotMatch(store.getTask('t1').category, /hidden/)
+  assert.doesNotMatch(fs.readFileSync(state, 'utf8'), /hidden/)
+  const report = fs.readFileSync(doc, 'utf8')
+  assert.match(report, /建议提前执行/)
+  assert.doesNotMatch(report, /hidden/)
+  assert.deepEqual(history.beforeTask(channel, first).map(row => row.text), ['之前的需求 TOKEN=hiddenUser', '上次 Bearer hiddenReply'])
+})
+
 test('only new jobs receive labels, validation failure keeps state and waits an hour for a new completion', async t => {
   const { store, add, state, doc } = fixture(t)
   let now = 10000
@@ -143,9 +178,10 @@ test('only new jobs receive labels, validation failure keeps state and waits an 
 test('each job uses its own pre-trigger history, scoped by thread and bot, without recalled or future messages', async t => {
   const { store, channel, history, workspaces, conversation, doc, add } = fixture(t)
   const prompts = []
-  const runtime = { backgroundFor: () => async ({ prompt, responseRoot, conversationId }) => {
+  const runtime = { backgroundFor: () => async ({ prompt, responseRoot, conversationId, conversation: binding }) => {
     assert.equal(responseRoot, workspaces.root)
     assert.equal(conversationId, conversation.conversationId)
+    assert.deepEqual(binding, conversation)
     prompts.push(prompt)
     return classified(prompt, '适合提前转后台')
   } }

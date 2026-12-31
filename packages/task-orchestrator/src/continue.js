@@ -3,6 +3,8 @@ const FIRST_ROUND = '【本轮要求】先估算整个任务耗时。预计超�
 // Match a commitment only on the first normal group reply. Private-style
 // groups keep their group identity and only opt out of this interaction.
 const PROMISE = /下一轮(?:我|会|再|先|继续|将|来)|稍后(?:给|回|补|查|发|处理|输出)|马上(?:给|回|查|跑|处理|输出)|待会(?:给|回|查|处理|输出)|(?:还在|仍在|正在)(?:处理|输出|运行|跑|执行)|处理中/u
+// Require a clause boundary so “请你马上核实” and “无法马上核实” do not count.
+const VERIFY_PROMISE = /(?:^|[，,。！!、：:\s])(?:我(?:会|这边)?|这边)?(?:马上|稍后|待会|正在|这就|立即|立刻)(?:去|帮你)?核实/u
 
 export function roundPolicy(channel, conversation, config) {
   const privateStyle = channel.privateGroups?.has(conversation.conversationId)
@@ -17,7 +19,8 @@ export function firstTurn(text, policy) {
 
 export function nextTurn(answer, round, policy) {
   if (round >= policy.limit) return ''
-  if (!answer.continue && !(policy.groupHint && round === 1 && PROMISE.test(answer.reply_text))) return ''
+  const promised = policy.groupHint && round === 1 && (PROMISE.test(answer.reply_text) || VERIFY_PROMISE.test(answer.reply_text))
+  if (!answer.continue && !promised) return ''
   const end = round + 1 === policy.limit
     ? '这是最后一轮，请给出最终结果并写 "continue": false。'
     : '完成后给出最终结果并写 "continue": false。仍需下一轮时写 "continue": true。'
